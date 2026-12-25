@@ -72,10 +72,16 @@ export function makeUser(data = {}) {
 
 export const grant = (userId, level, id, roleId) => prisma.membership.create({ data: { userId, [`${level}Id`]: id, roleId } });
 
-/** A signed-in browser at one organization's address */
-export async function signIn(user, hostname) {
+/** A browser at one organization's address */
+export function agentAt(hostname) {
   const agent = request.agent(app);
   agent.set('X-Forwarded-Host', `${hostname}.example.test`);
+  return agent;
+}
+
+/** A signed-in browser at one organization's address */
+export async function signIn(user, hostname) {
+  const agent = agentAt(hostname);
   const res = await agent.post('/api/v1/auth/login').send({ email: user.email, password: PASSWORD });
   assert.equal(res.status, 200, `sign-in failed: ${JSON.stringify(res.body)}`);
   return agent;

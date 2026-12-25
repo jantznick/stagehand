@@ -180,7 +180,7 @@ test('a verdict expires after 180 days, or on its own date', async () => {
 });
 
 test('accepting a high or critical risk only counts from a signed-in person who may', async () => {
-  await send(file([finding('a'), finding('b', { rule: 'CVE-2030-0002', severity: 'LOW' }), judged('c', { rule: 'CVE-2030-0003', verdict: 'accepted-risk', decided_by: 'nick', severity: 'CRITICAL' })]));
+  await send(file([finding('a'), finding('b', { rule: 'CVE-2030-0002', severity: 'LOW' }), judged('c', { rule: 'CVE-2030-0003', verdict: 'accepted-risk', decided_by: 'alex', severity: 'CRITICAL' })]));
   // The file can claim any name: it doesn't count
   assert.deepEqual((await issues('?waiting=1')).map((i) => [i.rule, i.dueOn]), [['CVE-2030-0003', addDays(today(), 1)]]);
 

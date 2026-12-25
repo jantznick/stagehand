@@ -4,9 +4,8 @@ import toast from 'react-hot-toast';
 
 const useFindingStore = create(
   immer((set, get) => ({
-    // Findings state
-    findings: {}, // Store findings per project
-    lastFetched: {}, // Store timestamps per project
+    // Goes up when findings were added here, so open lists load again
+    version: 0,
 
     // Loading states
     isLoading: false,
@@ -26,37 +25,6 @@ const useFindingStore = create(
     // Bulk upload state
     jobStatus: null,
     jobErrorFile: null,
-
-    fetchFindings: async (projectId) => {
-      if (!projectId) return;
-
-      set((state) => {
-        state.isLoading = true;
-        state.error = null;
-      });
-
-      try {
-        const response = await fetch(`/api/v1/projects/${projectId}/findings`);
-
-        if (!response.ok) {
-          throw new Error('Failed to fetch findings');
-        }
-
-        const findingsData = await response.json();
-
-        set((state) => {
-          state.findings[projectId] = findingsData;
-          state.isLoading = false;
-          state.lastFetched[projectId] = new Date(); // Set timestamp for the specific project
-        });
-      } catch (error) {
-        set((state) => {
-          state.error = error.message;
-          state.isLoading = false;
-        });
-        console.error('Error fetching findings:', error);
-      }
-    },
 
     syncFindings: async (integrationId, projectIds) => {
         set((state) => {
@@ -186,11 +154,7 @@ const useFindingStore = create(
         const finding = await response.json();
 
         set((state) => {
-          // Add the new finding to the project's findings list
-          if (!state.findings[projectId]) {
-            state.findings[projectId] = [];
-          }
-          state.findings[projectId].unshift(finding);
+          state.version += 1;
           state.isCreating = false;
         });
 
@@ -249,11 +213,11 @@ const useFindingStore = create(
               switch (job.status) {
                 case 'COMPLETED':
                   toast.success('Bulk upload completed successfully.', { id: jobId });
-                  get().refreshFindings(projectId);
+                  set((state) => { state.version += 1; });
                   break;
                 case 'COMPLETED_WITH_ERRORS':
                   toast.error('Bulk upload completed with errors.', { id: jobId, duration: 5000 });
-                  get().refreshFindings(projectId);
+                  set((state) => { state.version += 1; });
                   break;
                 case 'FAILED':
                   toast.error(`Bulk upload failed: ${job.result?.message || 'Unknown error'}`, { id: jobId, duration: 5000 });
@@ -295,11 +259,6 @@ const useFindingStore = create(
       }
     },
 
-    refreshFindings: async (projectId) => {
-      // This is just an alias for fetchFindings to be used for explicit refreshes.
-      const { fetchFindings } = useFindingStore.getState();
-      await fetchFindings(projectId);
-    },
   })),
 );
 

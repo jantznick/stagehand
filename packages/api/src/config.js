@@ -22,4 +22,8 @@ export const config = {
   // Folder with the built web app; when set, this process serves it too.
   webDist: process.env.WEB_DIST || '',
   runWorker: process.env.RUN_WORKER === 'true',
+  // Repos, sites and so on whose findings never come in, separated by commas.
+  refusedTargets: (process.env.IMPORT_REFUSE || '').split(',').map((s) => s.trim()).filter(Boolean),
+  // Where a ticket number leads, for example https://tickets.example.com/{id}
+  ticketUrl: process.env.TICKET_URL || '',
 };

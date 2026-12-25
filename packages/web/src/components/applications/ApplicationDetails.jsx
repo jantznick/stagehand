@@ -10,8 +10,7 @@ import ProjectGraphContainer from '../architecture/ProjectGraphContainer';
 import LinkRepositoryControl from './LinkRepositoryControl';
 import LinkSecurityToolControl from './LinkSecurityToolControl';
 import RepoStats from './RepoStats';
-import FindingList from '../findings/FindingList';
-import FindingsSeverityChart from '../findings/FindingsSeverityChart';
+import IssueList from '../findings/IssueList';
 import AddFindingModal from '../../components/findings/AddFindingModal';
 
 import { Plus } from 'lucide-react';
@@ -31,7 +30,8 @@ const ApplicationDetails = ({ project }) => {
 
 	const { updateProject: updateHierarchyProject, isLoading: isHierarchyLoading, fetchAndSetSelectedItem } = useHierarchyStore();
 	const { fetchRepoStats, repoStats, isStatsLoading, statsError } = useProjectStore();
-	const { syncFindings, isLoading: isFindingSyncing } = useFindingStore();
+	const { syncFindings, isLoading: isFindingSyncing, version: findingVersion } = useFindingStore();
+	const [findingFilters, setFindingFilters] = useState({});
 	const { syncSecurityToolIntegration, isLoading: isSecuritySyncing } = useIntegrationStore();
 
 	useEffect(() => {
@@ -359,7 +359,7 @@ const ApplicationDetails = ({ project }) => {
 					<div className="space-y-8">
 						{/* Existing Security Findings Section */}
 						<div className="space-y-6">
-							<div className="flex justify-between items-center">
+							<div className="flex flex-wrap justify-between items-center gap-4">
 								<div>
 									<h4 className="text-lg font-medium text-white">Security Findings</h4>
 									<p className="text-sm text-gray-400">Overview of findings from integrated security tools.</p>
@@ -389,8 +389,7 @@ const ApplicationDetails = ({ project }) => {
 									{syncError}
 								</div>
 							)}
-							<FindingsSeverityChart project={project} />
-							<FindingList project={project} />
+							<IssueList app={project.id} filters={findingFilters} onChange={setFindingFilters} version={findingVersion} />
 						</div>
 					</div>
 				)}

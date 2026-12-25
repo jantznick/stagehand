@@ -1,119 +1,80 @@
 # API Reference: Findings
 
-This document provides a detailed breakdown of the security finding-related API endpoints.
+The findings register keeps what scanners found, what somebody decided about it, and why.
 
-**File:** `packages/api/src/routes/findings.js`
-**Base Path:** `/api/v1/projects/:projectId/findings`
+**Files:** `packages/api/src/routes/register.js`, `packages/api/src/register/`, and `packages/api/src/routes/findings.js` for one project's own list.
 
----
+## How it fits together
 
-## Overview
+| Table | What it is |
+|---|---|
+| `Asset` | A repo, image, site, container or server. Belongs to a project once somebody links it. |
+| `Finding` | One record from one scanner, known by its source and the scanner's id. Its whole record is kept. |
+| `Issue` | What a person judges: findings for the same CVE in the same asset, or a single finding without a CVE. |
+| `Verdict` | One decision with its evidence. A new one is added; an old one is never changed. |
+| `Rule` | A verdict for every finding that matches, tried in order. |
+| `ApiToken` | Access for a program. Only a hash is stored. |
 
-Manages security findings from multiple sources including:
-- **DAST Scanning**: Vulnerabilities discovered by automated web application testing (OWASP ZAP)
-- **SAST/SCA Tools**: Code vulnerabilities from Snyk, GitHub Dependabot, etc.
-- **Manual Imports**: Manually imported vulnerability data
+## Verdicts
 
-Findings represent specific vulnerabilities or weaknesses discovered in a project. Each finding is linked to a `Vulnerability` record that contains the canonical vulnerability information.
+`fix`, `false-positive`, `mitigated`, `not-reachable` or `accepted-risk`. Each needs evidence of at least 15 characters.
+All but `fix` run out after 180 days unless another date is given.
 
-### Finding Sources
+- **Deadline:** `fix` on a critical finding is due one day after the verdict, on a high one seven days after.
+- **Look again:** set when the version or code a verdict was about has changed, or when the verdict has run out.
+- **Accepted risk:** on a high or critical finding it counts only when a signed-in person with the `risk:accept` permission gives it. From a token, a rule or an import it waits for approval and keeps a deadline.
+- **Order:** severity, then public before home-only, then what runs before what only developers use.
 
-| Source | Description | URL Association |
-|--------|-------------|-----------------|
-| `Stagehand DAST (OWASP ZAP)` | DAST scan results | ✅ Specific URL where vulnerability was found |
-| `GitHub Dependabot` | Dependency vulnerabilities | ❌ No URL (code-based) |
-| `Snyk` | Code and dependency vulnerabilities | ❌ No URL (code-based) |
+## Signing in
 
-The creation of findings is handled by:
-- **Integration Syncs**: Background synchronization jobs from [Security Tools](./security-tools.md) or [Projects](./projects.md) endpoints
-
-**Note on Routing:** Uniquely, the routes in this file are registered under the `/api/v1/projects` path in the main `index.js`. Therefore, all routes here are relative to a specific project.
-
-**Middleware:** All routes in this file are protected by the `protect` middleware.
-
----
-
-## Data Model
-
-### Finding Object
-
-```json
-{
-  "id": "finding_12345",
-  "status": "NEW",
-  "projectId": "proj_789",
-  "vulnerabilityId": "CVE-2023-1234",
-  "source": "Stagehand DAST (OWASP ZAP)",
-  "url": "https://example.com/login?param=vulnerable",
-  "metadata": {
-    "scanExecutionId": "scan_456",
-    "provider": "OWASP_ZAP",
-    "confidence": "Medium",
-    "zapAlertId": "1",
-    "pluginId": "10021",
-    "param": "username",
-    "attack": "<script>alert(1)</script>",
-    "evidence": "The page contains the following script content..."
-  },
-  "firstSeenAt": "2024-07-02T20:45:00Z",
-  "lastSeenAt": "2024-07-02T20:45:00Z",
-  "resolvedAt": null,
-  "vulnerability": {
-    "id": "vuln_12345",
-    "vulnerabilityId": "XSS-LOGIN-001",
-    "source": "Stagehand DAST (OWASP ZAP)",
-    "type": "DAST",
-    "title": "Cross Site Scripting (Reflected)",
-    "description": "Reflected Cross Site Scripting occurs when...",
-    "severity": "HIGH",
-    "cvssScore": null,
-    "remediation": "Ensure that all user input is properly encoded...",
-    "references": {
-      "urls": ["https://owasp.org/www-project-top-ten/2017/A7_2017-Cross-Site_Scripting_(XSS)"]
-    }
-  }
-}
-```
-
-### Field Descriptions
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | string | Unique finding identifier |
-| `status` | enum | Finding status: `NEW`, `TRIAGED`, `IN_PROGRESS`, `RESOLVED`, `IGNORED` |
-| `projectId` | string | Associated project ID |
-| `vulnerabilityId` | string | Canonical vulnerability identifier |
-| `source` | string | Descriptive source of the finding |
-| `url` | string? | **URL where vulnerability was found (DAST only)** |
-| `metadata` | object | Source-specific metadata and context |
-| `firstSeenAt` | datetime | When finding was first discovered |
-| `lastSeenAt` | datetime | When finding was last seen/updated |
-| `resolvedAt` | datetime? | When finding was marked as resolved |
-| `vulnerability` | object | Associated vulnerability details |
-
-### URL Field Usage
-
-The `url` field behavior varies by finding source:
-
-- **DAST Findings**: Contains the specific URL where the vulnerability was discovered
-  - Example: `https://example.com/login?param=vulnerable`
-  - Falls back to scan target URL if specific URL unavailable
-- **Code-based Findings**: `null` (GitHub Dependabot, Snyk)
-  - These represent code vulnerabilities, not web endpoint issues
-
----
+A browser session, or `Authorization: Bearer tok_...`. A token has one or more scopes: `read`, `judge`, `import`.
+Make and revoke tokens in Settings, Program Access.
 
 ## Endpoints
 
-### `GET /`
+All under `/api/v1`.
 
-Retrieves all findings for a specific project.
+| Call | What it does |
+|---|---|
+| `POST /import/register` | Takes a whole register file, version 1. The same file again changes nothing. Fields it doesn't know are kept. |
+| `GET /issues` | The list, worst first. Filters: `app`, `severity`, `verdict`, `status`, `source`, `overdue`, `recheck`, `waiting`, `q`. |
+| `GET /issues/:id` | One issue with its findings and history. |
+| `POST /verdicts` | `{ issues or findings, verdict, why, ticket, expiresOn }` |
+| `GET /summary` | Totals per verdict, severity and source. |
+| `GET /export?format=csv` | All findings, as JSON or CSV. |
+| `GET /rules`, `PUT /rules/:name`, `DELETE /rules/:name` | Verdicts for a whole class of findings. |
+| `GET /assets`, `PATCH /assets/:id` | Which app something belongs to. |
+| `GET /tokens`, `POST /tokens`, `DELETE /tokens/:id` | Access for programs. People only. |
+| `GET /projects/:projectId/findings` | The findings of one project. |
+| `POST /projects/:projectId/findings` | Adds a known CVE or GHSA by hand. |
 
-*   **URL:** `/api/v1/projects/:projectId/findings`
-*   **Permissions:** Requires `'project:read'` permission on the parent project.
-*   **Success Response (`200`):** An array of `Finding` objects.
-*   **Behavior:**
-    1.  Checks if the user has permission to view the specified `projectId`.
-    2.  Fetches all findings linked to that project from the database.
-    3.  Includes the details of the associated `Vulnerability` for each finding, providing more context about the weakness (e.g., CVE ID, description).
-    4.  Returns the findings, ordered by the most recently seen. 
+An import never replaces a verdict that a person gave in the app. A verdict given by a token is replaced only by a later one in the file.
+
+### A register file
+
+```json
+{
+  "version": 1,
+  "findings": [
+    {
+      "id": "abc123",
+      "source": "osv",
+      "target": "shop",
+      "rule": "CVE-2030-0001",
+      "severity": "HIGH",
+      "title": "left-widget reads past the end of a crafted picture",
+      "package": "left-widget",
+      "watch": "1.2.0",
+      "status": "open",
+      "first_seen": "2030-01-02",
+      "last_seen": "2030-01-09",
+      "verdict": "not-reachable",
+      "why": "The shop never opens pictures from visitors.",
+      "decided_by": "Scanner agent",
+      "decided_at": "2030-01-03",
+      "judged_watch": "1.2.0"
+    }
+  ],
+  "rules": []
+}
+```

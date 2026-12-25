@@ -26,6 +26,7 @@ packages/api/
 └── src/
     ├── index.js        # Application entry point, middleware setup, and server start.
     ├── middleware/     # Custom Express middleware (e.g., auth checks).
+    ├── register/       # Findings register: import, grouping, verdicts, rules, deadlines and lists.
     ├── routes/         # API route definitions, one file per resource.
     └── utils/          # Helper functions, business logic, and integrations:
         ├── crypto.js         # Encryption/decryption utilities
@@ -106,7 +107,7 @@ The DAST (Dynamic Application Security Testing) scanning feature provides automa
 
 *   **Docker Infrastructure:** ZAP runs in isolated container with persistent sessions and data volumes.
 *   **Background Jobs:** Scans run asynchronously with real-time status polling.
-*   **Findings Integration:** Results automatically create Vulnerability and Finding records.
+*   **Findings Integration:** Results go into the [findings register](./api/findings.md).
 *   **Permissions:** Integrates with the new permission-based access control (PBAC) model.
 
 #### API Endpoints

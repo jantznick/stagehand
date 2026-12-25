@@ -20,7 +20,7 @@ Application components are used to render a detailed view of a single software p
     *   It composes several other sub-components to handle specific pieces of functionality:
         *   It renders the `<LinkRepositoryControl />` to manage the SCM repository link.
         *   It renders a `<LinkSecurityToolControl />` for each type of security tool (e.g., SAST, SCA) to manage security tool connections.
-        *   It renders the `<FindingList />` component to display the security findings associated with the project.
+        *   It renders the `<IssueList />` component to display the security findings associated with the project.
 
 ### `LinkRepositoryControl.jsx`
 

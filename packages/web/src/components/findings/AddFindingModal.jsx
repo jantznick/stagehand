@@ -4,29 +4,12 @@ import { X, AlertCircle, Loader2, FilePlus, Upload, ArrowLeft } from 'lucide-rea
 import useAuthStore from '../../stores/useAuthStore';
 import useFindingStore from '../../stores/useFindingStore';
 import VulnerabilitySearch from './VulnerabilitySearch';
+import SeverityBadge from './SeverityBadge';
 import BulkUploadForm from './BulkUploadForm';
-
-const SeverityBadge = ({ severity }) => {
-  const SEVERITY_STYLES = {
-    CRITICAL: 'bg-red-500/10 text-red-400 border-red-500/20',
-    HIGH: 'bg-orange-500/10 text-orange-400 border-orange-500/20',
-    MEDIUM: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
-    LOW: 'bg-sky-500/10 text-sky-400 border-sky-500/20',
-    UNKNOWN: 'bg-gray-500/10 text-gray-400 border-gray-500/20',
-  };
-  
-  const style = SEVERITY_STYLES[severity] || SEVERITY_STYLES.UNKNOWN;
-  return (
-    <span className={`px-2 py-1 text-xs font-medium rounded-full border ${style}`}>
-      {severity}
-    </span>
-  );
-};
 
 export default function AddFindingModal({ isOpen, onClose, projectId }) {
   const [activeTab, setActiveTab] = useState('initial');
   const [selectedVulnerability, setSelectedVulnerability] = useState(null);
-  const [status, setStatus] = useState('NEW');
   const [notes, setNotes] = useState('');
   const [component, setComponent] = useState('');
 
@@ -63,12 +46,9 @@ export default function AddFindingModal({ isOpen, onClose, projectId }) {
 
     const finding = await createFinding(projectId, {
       vulnerabilityId: selectedVulnerability.vulnerabilityId,
-      source: 'Manual Entry',
-      status,
       metadata: {
         component,
         notes,
-        enteredBy: 'user', // This will be set by the API
       }
     });
 
@@ -170,28 +150,10 @@ export default function AddFindingModal({ isOpen, onClose, projectId }) {
                         </button>
                       </div>
 
-                      {/* Status */}
-                      <div className="space-y-2">
-                        <label className="block text-sm font-medium text-gray-300">
-                          Status
-                        </label>
-                        <select
-                          value={status}
-                          onChange={(e) => setStatus(e.target.value)}
-                          className="w-full bg-black/20 border border-white/10 rounded-md px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        >
-                          <option value="NEW">New</option>
-                          <option value="TRIAGED">Triaged</option>
-                          <option value="IN_PROGRESS">In Progress</option>
-                          <option value="RESOLVED">Resolved</option>
-                          <option value="IGNORED">Ignored</option>
-                        </select>
-                      </div>
-
                       {/* Component */}
                       <div className="space-y-2">
                         <label className="block text-sm font-medium text-gray-300">
-                          Component/Location
+                          Package or place
                         </label>
                         <input
                           type="text"

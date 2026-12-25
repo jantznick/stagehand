@@ -27,6 +27,7 @@ import technologyRoutes from './routes/technologies.js';
 import relationshipRoutes from './routes/relationships.js';
 import integrationRoutes from './routes/integrations.js';
 import securityToolRoutes from './routes/securityTools.js';
+import registerRoutes from './routes/register.js';
 import findingsRoutes, { uploadJobRoutes } from './routes/findings.js';
 import vulnerabilitiesRoutes from './routes/vulnerabilities.js';
 import adminRoutes from './routes/admin.js';
@@ -58,7 +59,9 @@ export function createApp() {
 
   const api = express.Router();
   api.use(cookieParser());
-  api.use(express.json({ limit: '1mb' }));
+  // The register import reads its own, larger body, after the permission check.
+  const json = express.json({ limit: '1mb' });
+  api.use((req, res, next) => (req.path === '/import/register' ? next() : json(req, res, next)));
   api.use(express.urlencoded({ extended: false }));
   api.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   api.use(session({
@@ -96,6 +99,7 @@ export function createApp() {
   api.use('/organizations', organizationRoutes);
   api.use('/memberships', membershipRoutes);
   api.use('/invitations', invitationRoutes);
+  api.use('/', registerRoutes);
   api.use('/', oidcRoutes);
   api.use('/technologies', technologyRoutes);
   api.use('/relationships', relationshipRoutes);

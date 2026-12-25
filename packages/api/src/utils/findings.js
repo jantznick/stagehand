@@ -1,7 +1,10 @@
-import { prisma } from '../db.js';
+// Findings from outside tools and from hand, turned into the register's records.
 import { Octokit } from 'octokit';
+import { prisma } from '../db.js';
+import { addOne, takeScan } from '../register/intake.js';
+import { InputError } from '../register/model.js';
 import { decrypt } from './crypto.js';
-
+import { lookupVulnerability, validateVulnerabilityId } from './vulnerabilityLookup.js';
 
 /**
  * Parses a GitHub repository URL to extract the owner and repo name.
@@ -23,343 +26,107 @@ const parseRepoUrl = (url) => {
   }
 };
 
-/**
- * Fetches Dependabot alerts from a GitHub repository and upserts them into the database.
- * @param {string} integrationId - The ID of the SCMIntegration.
- * @param {string[]} projectIds - An array of project IDs to sync.
- */
-export const syncGitHubFindings = async (integrationId, projectIds) => {
-  console.log(`[GitHub Sync] Starting sync for integration ID: ${integrationId}`);
-  let syncLog;
-  let findingsAdded = 0;
-  let findingsUpdated = 0;
-  const syncedProjectNames = [];
+async function loadProject(projectId) {
+  const project = await prisma.project.findUnique({ where: { id: projectId }, include: { team: { include: { company: true } } } });
+  if (!project) throw new InputError('Project not found.', 404);
+  return { ...project, organizationId: project.team.company.organizationId };
+}
 
+/** Adds one finding for a CVE or GHSA number, with what the public databases say about it. Null if it is already there. */
+export async function addKnownVulnerability(projectId, vulnerabilityId, { source, package: component, notes, addedBy }) {
+  let vulnerability = await prisma.vulnerability.findUnique({ where: { vulnerabilityId } });
+  if (!vulnerability) {
+    if (!validateVulnerabilityId(vulnerabilityId)) throw new InputError('Vulnerability not found. Use a CVE or GHSA number.', 404);
+    vulnerability = await prisma.vulnerability.create({ data: await lookupVulnerability(vulnerabilityId) });
+  }
+  const text = (value, max) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined);
+  const record = {
+    source: text(source, 100), rule: vulnerability.vulnerabilityId, severity: vulnerability.severity, title: vulnerability.title.slice(0, 200),
+    package: text(component, 200), notes: text(notes, 5000), added_by: addedBy,
+  };
+  return addOne(await loadProject(projectId), JSON.parse(JSON.stringify(record)));
+}
+
+/** Runs one sync and writes down how it went. `collect` gives a project's { source, target, records }, or null to skip it. */
+async function sync(link, projectIds, collect) {
+  const log = await prisma.integrationSyncLog.create({ data: { ...link, status: 'IN_PROGRESS', startTime: new Date() } });
+  const finish = (data) => prisma.integrationSyncLog.update({ where: { id: log.id }, data: { ...data, endTime: new Date() } });
   try {
-    syncLog = await prisma.integrationSyncLog.create({
-      data: {
-        scmIntegrationId: integrationId,
-        status: 'IN_PROGRESS',
-        startTime: new Date(),
-      }
-    });
-
-    const integration = await prisma.sCMIntegration.findUnique({
-      where: { id: integrationId },
-    });
-
-    if (!integration || integration.provider !== 'GITHUB') {
-      throw new Error('Valid GitHub integration not found.');
-    }
-
-    const accessToken = decrypt(integration.encryptedAccessToken);
-    const octokit = new Octokit({ auth: accessToken });
-
+    const [done, failed] = [[], []];
+    let [findingsAdded, findingsUpdated] = [0, 0];
     for (const projectId of projectIds) {
-      const project = await prisma.project.findUnique({
-        where: { id: projectId },
-        select: { repositoryUrl: true },
-      });
-
-      if (!project || !project.repositoryUrl) {
-        console.warn(`Project ${projectId} has no repositoryUrl, skipping sync.`);
-        continue;
-      }
-
-      const repoInfo = parseRepoUrl(project.repositoryUrl);
-      if (!repoInfo) {
-        console.warn(`Could not parse repository URL for project ${projectId}, skipping.`);
-        continue;
-      }
-
-      const { owner, repo } = repoInfo;
-      console.log(`[GitHub Sync] Processing repository: ${owner}/${repo}`);
-      syncedProjectNames.push(project.name);
-
+      const project = await loadProject(projectId);
       try {
-        const { data: alerts } = await octokit.request('GET /repos/{owner}/{repo}/dependabot/alerts', {
-          owner,
-          repo,
-          state: 'open',
-          per_page: 100,
-        });
-        console.log(`[GitHub Sync] Found ${alerts.length} open alerts for ${owner}/${repo}.`);
-
-        for (const alert of alerts) {
-          const { security_advisory, html_url, state, dependency, created_at, fixed_at } = alert;
-          
-          if (!security_advisory) {
-            console.warn(`Skipping alert with no security_advisory. URL: ${html_url}`);
-            continue;
-          }
-        
-          // 1. Upsert the Vulnerability
-          const vulnerability = await prisma.vulnerability.upsert({
-            where: {
-              vulnerabilityId_source: {
-                vulnerabilityId: security_advisory.ghsa_id,
-                source: 'GitHub Dependabot',
-              },
-            },
-            update: {
-              title: security_advisory.summary,
-              description: security_advisory.description,
-              severity: security_advisory.severity.toUpperCase(),
-              references: { urls: [html_url, ...security_advisory.references.map(ref => ref.url)] },
-              type: 'SCA',
-            },
-            create: {
-              vulnerabilityId: security_advisory.ghsa_id,
-              source: 'GitHub Dependabot',
-              type: 'SCA',
-              title: security_advisory.summary,
-              description: security_advisory.description,
-              severity: security_advisory.severity.toUpperCase(),
-              references: { urls: [html_url, ...security_advisory.references.map(ref => ref.url)] },
-            },
-          });
-        
-          // 2. Find or Create the Finding in a robust way
-          const existingFinding = await prisma.finding.findUnique({
-            where: {
-              projectId_vulnerabilityId_source: {
-                projectId: projectId,
-                vulnerabilityId: vulnerability.vulnerabilityId,
-                source: vulnerability.source
-              }
-            }
-          });
-        
-          if (existingFinding) {
-            // Update existing finding
-            await prisma.finding.update({
-              where: { id: existingFinding.id },
-              data: {
-                lastSeenAt: new Date(),
-                resolvedAt: state === 'fixed' ? fixed_at : null,
-                status: state === 'fixed' ? 'RESOLVED' : 'NEW',
-                metadata: {
-                  dependencyName: dependency?.package?.name,
-                  ecosystem: dependency?.package?.ecosystem,
-                  scope: dependency?.scope,
-                  manifestPath: dependency?.manifest_path,
-                },
-              }
-            });
-            findingsUpdated++;
-            console.log(`[GitHub Sync] Updated finding for vulnerability: ${vulnerability.vulnerabilityId}`);
-          } else {
-            // Create new finding
-            await prisma.finding.create({
-              data: {
-                project: { connect: { id: projectId } },
-                vulnerability: { connect: { vulnerabilityId_source: { vulnerabilityId: vulnerability.vulnerabilityId, source: 'GitHub Dependabot' } } },
-                status: state === 'fixed' ? 'RESOLVED' : 'NEW',
-                firstSeenAt: created_at,
-                lastSeenAt: new Date(),
-                resolvedAt: state === 'fixed' ? fixed_at : null,
-                metadata: {
-                  dependencyName: dependency?.package?.name,
-                  ecosystem: dependency?.package?.ecosystem,
-                  scope: dependency?.scope,
-                  manifestPath: dependency?.manifest_path,
-                },
-              }
-            });
-            findingsAdded++;
-            console.log(`[GitHub Sync] Created new finding for vulnerability: ${vulnerability.vulnerabilityId}`);
-          }
-        }
+        const scan = await collect(project);
+        if (!scan) continue;
+        const result = await takeScan(project, scan.source, scan.target, scan.records);
+        findingsAdded += result.new;
+        findingsUpdated += result.changed;
+        done.push(project.name);
       } catch (error) {
-        console.error(`Failed to sync findings for ${owner}/${repo}:`, error);
-        // Continue to the next project
+        console.error(`Sync of project ${projectId} failed:`, error.message);
+        failed.push(`${project.name}: ${error.message}`);
       }
     }
-
-    await prisma.integrationSyncLog.update({
-      where: { id: syncLog.id },
-      data: {
-        status: 'SUCCESS',
-        endTime: new Date(),
-        findingsAdded,
-        findingsUpdated,
-        syncedProjectsJson: syncedProjectNames,
-      }
+    await finish({
+      status: failed.length > 0 ? 'FAILURE' : 'SUCCESS', findingsAdded, findingsUpdated, syncedProjectsJson: done,
+      errorMessage: failed.length > 0 ? failed.join('\n') : null,
     });
-    console.log(`[GitHub Sync] Successfully completed sync for integration ID: ${integrationId}. Added: ${findingsAdded}, Updated: ${findingsUpdated}.`);
-
   } catch (error) {
-    console.error(`[GitHub Sync] Error during sync process for integration ${integrationId}:`, error);
-    if (syncLog) {
-      await prisma.integrationSyncLog.update({
-        where: { id: syncLog.id },
-        data: {
-          status: 'FAILURE',
-          endTime: new Date(),
-          errorMessage: error.message,
-        }
-      });
-    }
+    console.error('Sync failed:', error);
+    await finish({ status: 'FAILURE', errorMessage: error.message });
   }
-};
+}
 
-/**
- * Fetches Snyk issues for linked projects and upserts them into the database.
- * @param {string} integrationId - The ID of the SecurityToolIntegration.
- * @param {string[]} projectIds - An array of project IDs to sync.
- */
-export const syncSnykFindings = async (integrationId, projectIds) => {
-  console.log(`[Snyk Sync] Starting sync for integration ID: ${integrationId}`);
-  let syncLog;
-  let findingsAdded = 0;
-  let findingsUpdated = 0;
-  const syncedProjectNames = [];
+export const dependabotRecord = ({ security_advisory: advisory, security_vulnerability: vulnerability, dependency, html_url: url }) => ({
+  rule: advisory.cve_id || advisory.ghsa_id,
+  severity: advisory.severity,
+  title: advisory.summary,
+  package: dependency?.package?.name,
+  file: dependency?.manifest_path,
+  dev_only: dependency?.scope === 'development',
+  fixed_in: [vulnerability?.first_patched_version?.identifier].filter(Boolean),
+  url,
+  watch: advisory.updated_at ?? '',
+});
 
-  try {
-    syncLog = await prisma.integrationSyncLog.create({
-      data: {
-        securityToolIntegrationId: integrationId,
-        status: 'IN_PROGRESS',
-        startTime: new Date(),
-      }
-    });
+/** Dependabot alerts of the projects' GitHub repositories. */
+export const syncGitHubFindings = async (integrationId, projectIds) => sync({ scmIntegrationId: integrationId }, projectIds, async (project) => {
+  const integration = await prisma.sCMIntegration.findUnique({ where: { id: integrationId } });
+  if (integration?.provider !== 'GITHUB') throw new Error('Valid GitHub integration not found.');
+  const repository = parseRepoUrl(project.repositoryUrl);
+  if (!repository) return null;
+  const octokit = new Octokit({ auth: decrypt(integration.encryptedAccessToken) });
+  // Every page: an alert that isn't in the answer counts as gone.
+  const alerts = await octokit.paginate('GET /repos/{owner}/{repo}/dependabot/alerts', { ...repository, state: 'open', per_page: 100 });
+  return { source: 'dependabot', target: repository.repo, records: alerts.filter((a) => a.security_advisory).map(dependabotRecord) };
+});
 
-    const integration = await prisma.securityToolIntegration.findUnique({ where: { id: integrationId } });
-    if (!integration) throw new Error('SecurityToolIntegration not found.');
+export const snykRecord = ({ issueData, id, pkgName, pkgVersions, version }) => ({
+  rule: issueData.identifiers?.CVE?.[0] || issueData.identifiers?.GHSA?.[0] || id,
+  severity: issueData.severity,
+  title: issueData.title,
+  package: pkgName,
+  version: version ?? pkgVersions?.[0],
+  url: issueData.url,
+  watch: String(version ?? pkgVersions?.join(',') ?? ''),
+});
 
-    const credentials = JSON.parse(decrypt(integration.encryptedCredentials));
-    const { apiToken, orgId } = credentials;
-    if (!apiToken || !orgId) throw new Error('Integration is missing API token or Organization ID.');
+/** Issues of the Snyk projects these projects are linked to. */
+export const syncSnykFindings = async (integrationId, projectIds) => sync({ securityToolIntegrationId: integrationId }, projectIds, async (project) => {
+  const integration = await prisma.securityToolIntegration.findUnique({ where: { id: integrationId } });
+  if (!integration) throw new Error('SecurityToolIntegration not found.');
+  const { apiToken, orgId } = JSON.parse(decrypt(integration.encryptedCredentials));
+  if (!apiToken || !orgId) throw new Error('Integration is missing API token or Organization ID.');
+  const snykProjectId = project.toolSpecificIds?.snyk;
+  if (!snykProjectId) return null;
 
-    for (const projectId of projectIds) {
-      const project = await prisma.project.findUnique({ where: { id: projectId } });
-      const snykProjectId = project?.toolSpecificIds?.snyk;
-
-      if (!project || !snykProjectId) {
-        console.warn(`[Snyk Sync] Project ${projectId} is not linked to a Snyk project, skipping.`);
-        continue;
-      }
-      console.log(`[Snyk Sync] Processing Snyk project ID: ${snykProjectId} for project: ${project.name}`);
-      syncedProjectNames.push(project.name);
-
-      const snykIssuesUrl = `https://api.snyk.io/v1/org/${orgId}/project/${snykProjectId}/issues`;
-      const snykResponse = await fetch(snykIssuesUrl, {
-        method: 'POST', // Snyk API requires POST for filtering issues
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `token ${apiToken}`,
-        },
-        body: JSON.stringify({
-            filters: {
-                severities: ['critical', 'high', 'medium', 'low'],
-                types: ['vuln'],
-                ignored: false,
-            }
-        })
-      });
-
-      if (!snykResponse.ok) {
-        const errorData = await snykResponse.json();
-        throw new Error(`Snyk API error for project ${snykProjectId}: ${errorData.message || snykResponse.statusText}`);
-      }
-
-      const { issues } = await snykResponse.json();
-      console.log(`[Snyk Sync] Found ${issues.length} issues for Snyk project ${snykProjectId}.`);
-
-      for (const issue of issues) {
-        const { id: snykIssueId, issueData, pkgName, version, isFixed, introducedDate } = issue;
-
-        // 1. Upsert Vulnerability
-        const vulnerability = await prisma.vulnerability.upsert({
-            where: { vulnerabilityId_source: { vulnerabilityId: snykIssueId, source: 'Snyk' } },
-            update: {
-                title: issueData.title,
-                description: issueData.description,
-                severity: issueData.severity.toUpperCase(),
-                remediation: issueData.remediation,
-                references: { urls: (issueData.references || []).map(ref => ref.url) },
-                type: 'SCA',
-            },
-            create: {
-                vulnerabilityId: snykIssueId,
-                source: 'Snyk',
-                type: 'SCA',
-                title: issueData.title,
-                description: issueData.description,
-                severity: issueData.severity.toUpperCase(),
-                remediation: issueData.remediation,
-                references: { urls: (issueData.references || []).map(ref => ref.url) },
-            },
-        });
-
-        // 2. Find or Create the Finding
-        const existingFinding = await prisma.finding.findUnique({
-          where: {
-            projectId_vulnerabilityId_source: {
-              projectId: projectId,
-              vulnerabilityId: vulnerability.vulnerabilityId,
-              source: vulnerability.source
-            }
-          }
-        });
-
-        if (existingFinding) {
-          await prisma.finding.update({
-            where: { id: existingFinding.id },
-            data: {
-              lastSeenAt: new Date(),
-              status: isFixed ? 'RESOLVED' : 'NEW',
-              metadata: {
-                dependencyName: pkgName,
-                version: version,
-              },
-            }
-          });
-          findingsUpdated++;
-          console.log(`[Snyk Sync] Updated finding for vulnerability: ${vulnerability.vulnerabilityId}`);
-        } else {
-          await prisma.finding.create({
-            data: {
-              project: { connect: { id: projectId } },
-              vulnerability: { connect: { vulnerabilityId_source: { vulnerabilityId: vulnerability.vulnerabilityId, source: 'Snyk' } } },
-              status: isFixed ? 'RESOLVED' : 'NEW',
-              firstSeenAt: introducedDate,
-              lastSeenAt: new Date(),
-              metadata: {
-                dependencyName: pkgName,
-                version: version,
-              },
-            }
-          });
-          findingsAdded++;
-          console.log(`[Snyk Sync] Created new finding for vulnerability: ${vulnerability.vulnerabilityId}`);
-        }
-      }
-    }
-
-    await prisma.integrationSyncLog.update({
-      where: { id: syncLog.id },
-      data: {
-        status: 'SUCCESS',
-        endTime: new Date(),
-        findingsAdded,
-        findingsUpdated,
-        syncedProjectsJson: syncedProjectNames,
-      }
-    });
-    console.log(`[Snyk Sync] Successfully completed sync for integration ID: ${integrationId}. Added: ${findingsAdded}, Updated: ${findingsUpdated}.`);
-
-  } catch (error) {
-    console.error(`[Snyk Sync] Error during sync process for integration ${integrationId}:`, error);
-    if (syncLog) {
-      await prisma.integrationSyncLog.update({
-        where: { id: syncLog.id },
-        data: {
-          status: 'FAILURE',
-          endTime: new Date(),
-          errorMessage: error.message,
-        }
-      });
-    }
-  }
-}; 
+  const response = await fetch(`https://api.snyk.io/v1/org/${encodeURIComponent(orgId)}/project/${encodeURIComponent(snykProjectId)}/issues`, {
+    method: 'POST', // Snyk API requires POST for filtering issues
+    headers: { 'Content-Type': 'application/json', Authorization: `token ${apiToken}` },
+    body: JSON.stringify({ filters: { severities: ['critical', 'high', 'medium', 'low'], types: ['vuln'], ignored: false } }),
+  });
+  if (!response.ok) throw new Error(`Snyk answered ${response.status}.`);
+  const { issues } = await response.json();
+  return { source: 'snyk', target: `app:${project.id}`, records: issues.filter((i) => !i.isFixed).map(snykRecord) };
+});

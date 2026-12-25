@@ -34,7 +34,7 @@ function DashboardPage() {
 
 
     return (
-        <div className="p-8 min-w-3/4 text-white">
+        <div className="p-4 md:p-8 min-w-3/4 text-white">
              <h1 className="text-4xl font-bold text-white mb-8">Dashboard</h1>
 
 			{isLoading ? (
@@ -53,7 +53,7 @@ function DashboardPage() {
                     <p className="text-[var(--vanilla)]/60">Select an item from the sidebar to get started.</p>
                 </div>
 			) : (
-                <div className="bg-white/5 p-8 rounded-xl border border-white/10">
+                <div className="bg-white/5 p-4 md:p-8 rounded-xl border border-white/10">
                     {selectedItem.type !== 'project' && (
                         <div className="flex items-center mb-6">
                             <div className="mr-5 flex-shrink-0 bg-[var(--orange-wheel)]/10 p-3 rounded-lg">

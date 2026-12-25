@@ -18,4 +18,11 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-pnpm-debug.log* 
+pnpm-debug.log*
+
+# local
+/packages/api/uploads/
+/packages/api/dist/
+/packages/web/dist/
+/packages/docs/.docusaurus/
+/packages/docs/build/

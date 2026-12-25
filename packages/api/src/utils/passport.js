@@ -1,147 +1,72 @@
 import passport from 'passport';
 import { Strategy as OidcStrategy } from 'passport-openidconnect';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
+import { config } from '../config.js';
 import { decrypt } from './crypto.js';
-import jwt from 'jsonwebtoken';
+import { getMemberOrganizationIds } from './permissions.js';
 
-const prisma = new PrismaClient();
+/**
+ * The person an organization's identity provider vouches for.
+ *
+ * Each organization brings its own provider, so a provider may only speak for its own people:
+ * someone new gets the organization's default role; someone known is let in only if this is the
+ * one organization they belong to. Anyone else signs in another way.
+ */
+export async function findOrCreateSsoUser(organizationId, rawEmail) {
+  const email = String(rawEmail || '').trim().toLowerCase();
+  if (!email) throw new Error('Email not found in OIDC profile');
 
-// This function will act as a middleware to dynamically create 
-// and configure the OIDC strategy based on the incoming request.
+  const user = await prisma.user.findUnique({ where: { email } });
+  if (user) {
+    const organizations = await getMemberOrganizationIds(user);
+    if (user.isSuperAdmin || organizations.length !== 1 || organizations[0] !== organizationId) return null;
+    if (user.emailVerified) return user;
+    // A password set before the address was confirmed may not be theirs.
+    await prisma.invitation.deleteMany({ where: { userId: user.id } });
+    return prisma.user.update({ where: { id: user.id }, data: { emailVerified: true, password: null } });
+  }
+
+  const oidc = await prisma.oIDCConfiguration.findUnique({ where: { organizationId } });
+  const role = oidc?.defaultRoleId
+    && await prisma.role.findFirst({ where: { id: oidc.defaultRoleId, organizationId } });
+  if (!role) return null;
+  return prisma.user.create({
+    data: { email, emailVerified: true, memberships: { create: { roleId: role.id, organizationId } } },
+  });
+}
+
+// Builds the sign-in strategy for the organization this host belongs to.
 export const dynamicOidcStrategy = async (req, res, next) => {
   try {
-    let oidcConfig;
-    let organizationId;
-
-    // IdP-initiated flow: The IdP will POST a token to our callback URL.
-    // We need to decode the token to find the issuer and look up the config.
-    if (req.body && req.body.id_token) {
-      const decodedToken = jwt.decode(req.body.id_token);
-      if (!decodedToken || !decodedToken.iss) {
-        return res.status(400).send('Invalid token or issuer not found.');
-      }
-      oidcConfig = await prisma.oIDCConfiguration.findUnique({
-        where: { issuer: decodedToken.iss },
-      });
-      if (oidcConfig) {
-        organizationId = oidcConfig.organizationId;
-      }
-    } 
-    // The instance resolver has already identified the organization.
-    else if (req.organization) {
-      organizationId = req.organization.id;
-      oidcConfig = await prisma.oIDCConfiguration.findUnique({
-        where: { organizationId: organizationId },
-      });
+    const organizationId = req.organization?.id;
+    const oidc = organizationId && await prisma.oIDCConfiguration.findUnique({ where: { organizationId } });
+    if (!oidc || !oidc.isEnabled) {
+      return res.status(404).send('Single sign-on is not set up for this organization.');
     }
 
-    if (!oidcConfig) {
-      // If we are on an instance domain but there's no config, it's an error.
-      if (req.organization) {
-        return res.status(404).send('OIDC is not configured for this organization.');
-      }
-      // Otherwise, just continue, this might not be an OIDC request.
-      return next();
-    }
-
-    // Store the organizationId in the session to be used in the callback
-    if (organizationId) {
-      req.session.oidc = { organizationId };
-    }
-
-    const decryptedSecret = decrypt(oidcConfig.clientSecret);
-
-    const strategyOptions = {
-      issuer: oidcConfig.issuer,
-      clientID: oidcConfig.clientId,
-      clientSecret: decryptedSecret,
-      callbackURL: `${process.env.API_URL}/api/v1/auth/oidc/callback`,
-      scope: 'openid profile email',
-      passReqToCallback: true,
-    };
-
-    // If the URLs are manually provided, use them. Otherwise, let the library
-    // discover them from the issuer's .well-known/openid-configuration endpoint.
-    if (oidcConfig.authorizationUrl && oidcConfig.tokenUrl && oidcConfig.userInfoUrl) {
-      strategyOptions.authorizationURL = oidcConfig.authorizationUrl;
-      strategyOptions.tokenURL = oidcConfig.tokenUrl;
-      strategyOptions.userInfoURL = oidcConfig.userInfoUrl;
-    }
-
-    const strategy = new OidcStrategy(
-      strategyOptions,
-      async (req, issuer, profile, done) => {
+    req.oidcStrategy = new OidcStrategy(
+      {
+        issuer: oidc.issuer,
+        clientID: oidc.clientId,
+        clientSecret: decrypt(oidc.clientSecret),
+        authorizationURL: oidc.authorizationUrl,
+        tokenURL: oidc.tokenUrl,
+        userInfoURL: oidc.userInfoUrl,
+        // The state is kept in the session per organization, so a sign-in can't be finished elsewhere.
+        sessionKey: `oidc:${organizationId}`,
+        callbackURL: `${config.apiUrl}/api/v1/auth/oidc/callback`,
+        scope: 'openid profile email',
+      },
+      async (issuer, profile, done) => {
         try {
-          const email = profile.emails && profile.emails[0] && profile.emails[0].value;
-          if (!email) {
-            return done(new Error('Email not found in OIDC profile'), null);
-          }
-
-          const orgId = req.session.oidc?.organizationId;
-          if (!orgId) {
-            // This could happen in a state-less IdP-initiated flow. 
-            // We re-fetch the config using the issuer from the profile.
-            const config = await prisma.oIDCConfiguration.findUnique({ where: { issuer: issuer }});
-            if (!config) {
-              return done(new Error(`OIDC configuration not found for issuer: ${issuer}`), null);
-            }
-            req.session.oidc = { organizationId: config.organizationId };
-          }
-
-          let user = await prisma.user.findUnique({ where: { email } });
-
-          if (!user) {
-            // JIT Provisioning
-            const config = await prisma.oIDCConfiguration.findUnique({ where: { organizationId: req.session.oidc.organizationId } });
-            if (!config.defaultRoleId) {
-                return done(new Error('OIDC configuration is missing a default role for new users.'), null);
-            }
-            user = await prisma.user.create({
-              data: {
-                email,
-                emailVerified: true,
-                memberships: {
-                  create: {
-                    roleId: config.defaultRoleId,
-                    organizationId: req.session.oidc.organizationId,
-                  },
-                },
-              },
-            });
-          } else {
-            // Ensure user is part of the organization
-            const membership = await prisma.membership.findFirst({
-              where: {
-                userId: user.id,
-                organizationId: req.session.oidc.organizationId
-              }
-            });
-            if (!membership) {
-              // Add user to the org if they aren't already a member
-              const config = await prisma.oIDCConfiguration.findUnique({ where: { organizationId: req.session.oidc.organizationId } });
-              if (!config.defaultRoleId) {
-                return done(new Error('OIDC configuration is missing a default role for existing users.'), null);
-              }
-              await prisma.membership.create({
-                data: {
-                  userId: user.id,
-                  organizationId: req.session.oidc.organizationId,
-                  roleId: config.defaultRoleId
-                }
-              })
-            }
-          }
-
-          return done(null, user);
+          const user = await findOrCreateSsoUser(organizationId, profile.emails?.[0]?.value);
+          return user ? done(null, user) : done(null, false, { message: 'This account is not part of the organization.' });
         } catch (err) {
           return done(err);
         }
-      }
+      },
     );
-    
-    // Attach the dynamically configured strategy to passport for this request
-    passport.use('oidc', strategy);
-    next();
+    return next();
   } catch (error) {
     console.error('OIDC Strategy Error:', error);
     return res.status(500).send('Internal server error during OIDC setup.');
@@ -155,16 +80,9 @@ export default function configurePassport() {
 
   passport.deserializeUser(async (id, done) => {
     try {
-      // The user object is now simple. All organization/feature data
-      // is handled by the instanceResolver middleware and attached to req.organization.
-      const user = await prisma.user.findUnique({
-        where: { id },
-        include: {
-          memberships: true,
-          teamMemberships: true,
-        },
-      });
-      
+      // Roles are not carried along here: checkPermission reads them fresh each time.
+      const user = await prisma.user.findUnique({ where: { id } });
+
       if (user) {
         const { password, ...userWithoutPassword } = user;
         done(null, userWithoutPassword);
@@ -175,6 +93,4 @@ export default function configurePassport() {
       done(err);
     }
   });
-
-  // OIDC strategy will be added here later
 } 

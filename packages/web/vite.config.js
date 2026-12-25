@@ -2,6 +2,9 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'path';
+import { PRODUCT_NAME } from 'product';
+
+const productName = { name: 'product-name', transformIndexHtml: (html) => html.replaceAll('%PRODUCT_NAME%', PRODUCT_NAME) };
 
 // Custom plugin to handle admin subdomain routing in dev
 const adminSubdomainPlugin = () => {
@@ -24,7 +27,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
-    plugins: [react(), tailwindcss(), adminSubdomainPlugin()],
+    plugins: [react(), tailwindcss(), adminSubdomainPlugin(), productName],
     resolve: {
       alias: {
         '@': resolve(__dirname, './src'),
@@ -33,7 +36,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: true,
       port: 3000,
-      allowedHosts: ['acme.dev.stagehanddev.com', 'momentum.dev.stagehanddev.com', 'admin.dev.stagehanddev.com'],
+      allowedHosts: ['.localhost'],
       proxy: {
         '/api': {
           target: env.VITE_API_PROXY_TARGET || 'http://localhost:3001',

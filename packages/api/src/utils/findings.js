@@ -1,8 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { Octokit } from 'octokit';
 import { decrypt } from './crypto.js';
 
-const prisma = new PrismaClient();
 
 /**
  * Parses a GitHub repository URL to extract the owner and repo name.
@@ -240,7 +239,7 @@ export const syncSnykFindings = async (integrationId, projectIds) => {
         console.warn(`[Snyk Sync] Project ${projectId} is not linked to a Snyk project, skipping.`);
         continue;
       }
-      console.log(`[Snyk Sync] Processing Snyk project ID: ${snykProjectId} for Stagehand project: ${project.name}`);
+      console.log(`[Snyk Sync] Processing Snyk project ID: ${snykProjectId} for project: ${project.name}`);
       syncedProjectNames.push(project.name);
 
       const snykIssuesUrl = `https://api.snyk.io/v1/org/${orgId}/project/${snykProjectId}/issues`;

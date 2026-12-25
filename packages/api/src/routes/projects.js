@@ -5,22 +5,121 @@
 // Project sub-resource endpoints
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
-import { checkPermission, getVisibleResourceIds } from '../utils/permissions.js';
+import { checkPermission, getResourceAncestry, getVisibleResourceIds } from '../utils/permissions.js';
+import { isIntegrationAbove } from '../utils/integrations.js';
+import { getOrganizationUserIds } from '../utils/membership.js';
 import { getDescendants } from '../utils/hierarchy.js';
 import { decrypt } from '../utils/crypto.js';
-import { syncGitHubFindings } from '../utils/findings.js';
 import { scanRepositoryForTechnologies } from '../utils/repositoryScanner.js';
 import { addTechnologyToProject } from '../utils/technologies.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // All routes in this file are protected
 router.use(protect);
 
-// GET /api/v1/projects/:id - Get a single project with all Stagehand details
+// Addresses with a fixed word come first; '/:id' below would take them.
+
+// GET endpoint for company-wide project graph data
+router.get('/graph', async (req, res) => {
+    const { companyId } = req.query;
+
+    if (!companyId) {
+        return res.status(400).json({ error: 'A company ID is required.' });
+    }
+
+    // Authorization: this lists every project of the company
+    const canView = await checkPermission(req.user, 'project:read', 'company', companyId);
+    if (!canView) {
+        return res.status(403).json({ error: 'You are not authorized to view the projects of this company.' });
+    }
+
+    try {
+        const projects = await prisma.project.findMany({
+            where: { team: { companyId: companyId } },
+        });
+
+        const relationships = await prisma.projectRelationship.findMany({
+            where: { sourceProject: { team: { companyId: companyId } } },
+        });
+
+        const nodes = projects.map(project => ({
+            id: project.id,
+            type: 'default',
+            data: { label: project.name },
+            position: { x: Math.random() * 400, y: Math.random() * 400 },
+        }));
+
+        const edges = relationships.map(rel => ({
+            id: rel.id,
+            source: rel.sourceProjectId,
+            target: rel.targetProjectId,
+            label: rel.type,
+            type: 'default',
+            style: { strokeWidth: 4 },
+            markerEnd: { type: 'arrowclosed', width: 25, height: 25 },
+        }));
+
+        res.json({ nodes, edges });
+    } catch (error) {
+        console.error('Failed to fetch company graph:', error);
+        res.status(500).json({ error: 'Failed to fetch company graph data.' });
+    }
+});
+
+/**
+ * @route GET /api/v1/projects/by-resource
+ * @desc Get a flat list of all projects within a given resource's hierarchy
+ * @access Private
+ */
+router.get('/by-resource', async (req, res) => {
+    const { resourceType, resourceId } = req.query;
+
+    if (!resourceType || !resourceId) {
+        return res.status(400).json({ error: 'resourceType and resourceId query parameters are required.' });
+    }
+
+    // The list is of projects, so reading projects is what counts
+    const canView = await checkPermission(req.user, 'project:read', resourceType, resourceId);
+    if (!canView) {
+        return res.status(403).json({ error: `You are not authorized to view projects for this ${resourceType}.` });
+    }
+
+    try {
+        let allProjectIds = [];
+        
+        if (resourceType === 'project') {
+            allProjectIds = [resourceId];
+        } else {
+            const descendantIds = await getDescendants(resourceType, resourceId);
+            allProjectIds = descendantIds.projectIds;
+        }
+
+        const projects = await prisma.project.findMany({
+            where: {
+                id: { in: allProjectIds }
+            },
+            select: {
+                id: true,
+                name: true,
+                repositoryUrl: true,
+            },
+            orderBy: {
+                name: 'asc'
+            }
+        });
+
+        res.status(200).json(projects);
+
+    } catch (error) {
+        console.error(`Get projects for ${resourceType} error:`, error);
+        res.status(500).json({ error: 'Failed to retrieve projects.' });
+    }
+});
+
+// GET /api/v1/projects/:id - Get a single project with all its details
 router.get('/:id', async (req, res) => {
     const { id } = req.params;
 
@@ -38,7 +137,7 @@ router.get('/:id', async (req, res) => {
                     include: {
                         company: {
                             include: {
-                                organization: true
+                                organization: { select: { id: true, name: true, hierarchyDisplayNames: true } }
                             }
                         }
                     }
@@ -63,7 +162,7 @@ router.get('/:id', async (req, res) => {
 
             // Find users that match the contact emails
             const users = await prisma.user.findMany({
-                where: { email: { in: contactEmails } },
+                where: { email: { in: contactEmails }, id: { in: await getOrganizationUserIds(project.team.company.organizationId) } },
                 select: { id: true, email: true }
             });
 
@@ -74,7 +173,7 @@ router.get('/:id', async (req, res) => {
                     projectId: id,
                     userId: { in: userIds }
                 },
-                select: { userId: true, role: true }
+                select: { userId: true, role: { select: { name: true } } }
             });
 
             const usersByEmail = new Map(users.map(u => [u.email, u]));
@@ -87,7 +186,7 @@ router.get('/:id', async (req, res) => {
                 return {
                     ...pc,
                     user: user || null,
-                    projectMembership: projectMembership || null,
+                    projectMembership: projectMembership ? { userId: user.id, role: projectMembership.role.name } : null,
                 };
             });
         }
@@ -130,16 +229,15 @@ router.post('/', async (req, res) => {
     }
     
     try {
+        const team = await prisma.team.findUnique({ where: { id: teamId }, select: { company: { select: { organizationId: true } } } });
+        // The creator automatically becomes an Admin of the new project.
+        const adminRole = await prisma.role.findFirst({ where: { name: 'Admin', organizationId: team.company.organizationId } });
         const newProject = await prisma.project.create({
-            data: { name, description, teamId }
-        });
-
-        // The creator automatically becomes an ADMIN of the new project.
-        await prisma.membership.create({
             data: {
-                userId: req.user.id,
-                projectId: newProject.id,
-                role: 'ADMIN'
+                name,
+                description,
+                teamId,
+                ...(adminRole ? { memberships: { create: { userId: req.user.id, roleId: adminRole.id } } } : {}),
             }
         });
 
@@ -179,16 +277,17 @@ router.put('/:id', async (req, res) => {
                 deploymentStatus,
                 repositoryUrl,
                 ciCdPipelineUrl,
-                projectType,
-                dataClassification,
-                applicationCriticality,
+                projectType: projectType === '' ? null : projectType,
+                dataClassification: dataClassification === '' ? null : dataClassification,
+                applicationCriticality: applicationCriticality === '' ? null : applicationCriticality,
                 isExternallyExposed,
                 communicationChannel,
                 documentationUrl,
                 apiReferenceUrl,
                 runbookUrl,
                 threatModelUrl,
-                lastSecurityReview: lastSecurityReview ? new Date(lastSecurityReview) : null,
+                // Left alone when it isn't sent, cleared when it is sent empty
+                lastSecurityReview: lastSecurityReview === undefined ? undefined : (lastSecurityReview ? new Date(lastSecurityReview) : null),
             }
         });
         res.status(200).json(updatedProject);
@@ -221,9 +320,10 @@ router.delete('/:id', async (req, res) => {
 router.get('/:id/members', async (req, res) => {
     const { id } = req.params;
 
-    const canView = await checkPermission(req.user, 'project:read', 'project', id);
-    if (!canView) {
-        return res.status(403).json({ error: 'You are not authorized to view this project.' });
+    // This lists people of the whole organization, to pick contacts from, so it takes edit rights.
+    const canUpdate = await checkPermission(req.user, 'project:update', 'project', id);
+    if (!canUpdate) {
+        return res.status(403).json({ error: 'You are not authorized to edit this project.' });
     }
 
     try {
@@ -242,7 +342,7 @@ router.get('/:id/members', async (req, res) => {
 
         // Find all members of the parent organization
         const orgMemberships = await prisma.membership.findMany({
-            where: { organizationId: orgId },
+            where: { organizationId: orgId, userId: { not: null } },
             include: { user: { select: { id: true, email: true } } }
         });
         
@@ -267,7 +367,8 @@ router.get('/:id/members', async (req, res) => {
 // POST /api/v1/projects/:id/contacts - Add a contact to a project
 router.post('/:id/contacts', async (req, res) => {
     const { id: projectId } = req.params;
-    const { email, name, role } = req.body;
+    const { name, role } = req.body;
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
 
     if (!email || !name || !role) {
         return res.status(400).json({ error: 'Email, name, and role are required fields.' });
@@ -279,26 +380,15 @@ router.post('/:id/contacts', async (req, res) => {
     }
 
     try {
-        // Check if a user with this email exists in the system
-        const user = await prisma.user.findUnique({ where: { email } });
+        // Contacts belong to the project's organization, and are only tied to accounts of its own people.
+        const { organization: organizationId } = await getResourceAncestry('project', projectId);
+        const user = await prisma.user.findFirst({ where: { email, id: { in: await getOrganizationUserIds(organizationId) } } });
 
         const contact = await prisma.contact.upsert({
-            where: { email },
-            update: { name }, // Update name if email already exists
-            create: { 
-                email, 
-                name,
-                userId: user ? user.id : null,
-            },
+            where: { organizationId_email: { organizationId, email } },
+            update: { name, ...(user ? { userId: user.id } : {}) }, // Update name if email already exists
+            create: { organizationId, email, name, userId: user ? user.id : null },
         });
-
-        // If the contact was just created and we found a user, connect them.
-        if (user && !contact.userId) {
-            await prisma.contact.update({
-                where: { id: contact.id },
-                data: { userId: user.id }
-            });
-        }
 
         // Check if this contact is already associated with the project
         const existingProjectContact = await prisma.projectContact.findFirst({
@@ -347,6 +437,11 @@ router.put('/:projectId/contacts/:contactId', async (req, res) => {
 
     try {
         const result = await prisma.$transaction(async (tx) => {
+            // Only a contact of this project can be changed through it
+            await tx.projectContact.findUniqueOrThrow({
+                where: { projectId_contactId_contactType: { projectId, contactId, contactType: oldContactType } },
+            });
+
             // 1. Update the name on the base Contact model
             await tx.contact.update({
                 where: { id: contactId },
@@ -391,6 +486,9 @@ router.put('/:projectId/contacts/:contactId', async (req, res) => {
         });
         res.status(200).json(result);
     } catch (error) {
+        if (error.code === 'P2025') {
+            return res.status(404).json({ error: 'Contact not found for this project.' });
+        }
          if (error.code === 'P2002') { // Unique constraint violation on create
             return res.status(409).json({ error: `A contact with the role '${newContactType}' already exists for this project.` });
         }
@@ -548,82 +646,25 @@ router.delete('/:id/technologies/:projectTechnologyId', async (req, res) => {
     }
 });
 
-// GET endpoint for company-wide project graph data
-router.get('/graph', async (req, res) => {
-    const { companyId } = req.query;
-    const userId = req.user.id;
-
-    if (!companyId) {
-        return res.status(400).json({ error: 'A company ID is required.' });
-    }
-
-    // Authorize: Check if user is part of the company
-    const isMember = await checkPermission(req.user, 'company:read', 'company', companyId);
-    if (!isMember) {
-        return res.status(403).json({ error: 'You are not a member of this company.' });
-    }
-
-    try {
-        const projects = await prisma.project.findMany({
-            where: { team: { companyId: companyId } },
-        });
-
-        const relationships = await prisma.projectRelationship.findMany({
-            where: { sourceProject: { team: { companyId: companyId } } },
-        });
-
-        const nodes = projects.map(project => ({
-            id: project.id,
-            type: 'default',
-            data: { label: project.name },
-            position: { x: Math.random() * 400, y: Math.random() * 400 },
-        }));
-
-        const edges = relationships.map(rel => ({
-            id: rel.id,
-            source: rel.sourceProjectId,
-            target: rel.targetProjectId,
-            label: rel.type,
-            type: 'default',
-            style: { strokeWidth: 4 },
-            markerEnd: { type: 'arrowclosed', width: 25, height: 25 },
-        }));
-
-        res.json({ nodes, edges });
-    } catch (error) {
-        console.error('Failed to fetch company graph:', error);
-        res.status(500).json({ error: 'Failed to fetch company graph data.' });
-    }
-});
-
 // GET endpoint for project-specific "mini-graph"
 router.get('/:id/graph', async (req, res) => {
     const { id: projectId } = req.params;
-    const userId = req.user.id;
 
     try {
-        const project = await prisma.project.findUnique({
-            where: { id: projectId },
-            include: { team: true },
-        });
-
-        if (!project) {
-            return res.status(404).json({ error: 'Project not found.' });
-        }
-
-        const isMember = await checkPermission(req.user, 'company:read', 'company', project.team.companyId);
-        if (!isMember) {
+        if (!(await checkPermission(req.user, 'project:read', 'project', projectId))) {
             return res.status(403).json({ error: 'You are not authorized to view this project.' });
         }
 
-        const relationships = await prisma.projectRelationship.findMany({
+        const visibleIds = await getVisibleResourceIds(req.user, 'project');
+        // Links to projects the person can't read are left out, names included
+        const relationships = (await prisma.projectRelationship.findMany({
             where: {
                 OR: [
                     { sourceProjectId: projectId },
                     { targetProjectId: projectId },
                 ],
             },
-        });
+        })).filter(rel => visibleIds.includes(rel.sourceProjectId) && visibleIds.includes(rel.targetProjectId));
 
         const relatedProjectIds = new Set([projectId]);
         relationships.forEach(rel => {
@@ -662,56 +703,6 @@ router.get('/:id/graph', async (req, res) => {
 });
 
 /**
- * @route GET /api/v1/projects/by-resource
- * @desc Get a flat list of all projects within a given resource's hierarchy
- * @access Private
- */
-router.get('/by-resource', async (req, res) => {
-    const { resourceType, resourceId } = req.query;
-
-    if (!resourceType || !resourceId) {
-        return res.status(400).json({ error: 'resourceType and resourceId query parameters are required.' });
-    }
-
-    // First, ensure the user has permission to view the parent resource
-    const canView = await checkPermission(req.user, `${resourceType}:read`, resourceType, resourceId);
-    if (!canView) {
-        return res.status(403).json({ error: `You are not authorized to view projects for this ${resourceType}.` });
-    }
-
-    try {
-        let allProjectIds = [];
-        
-        if (resourceType === 'project') {
-            allProjectIds = [resourceId];
-        } else {
-            const descendantIds = await getDescendants(resourceType, resourceId);
-            allProjectIds = descendantIds.projectIds;
-        }
-
-        const projects = await prisma.project.findMany({
-            where: {
-                id: { in: allProjectIds }
-            },
-            select: {
-                id: true,
-                name: true,
-                repositoryUrl: true,
-            },
-            orderBy: {
-                name: 'asc'
-            }
-        });
-
-        res.status(200).json(projects);
-
-    } catch (error) {
-        console.error(`Get projects for ${resourceType} error:`, error);
-        res.status(500).json({ error: 'Failed to retrieve projects.' });
-    }
-});
-
-/**
  * @route POST /api/v1/projects/:id/link-repo
  * @desc Link a repository to a project
  * @access Private
@@ -735,7 +726,8 @@ router.post('/:id/link-repo', async (req, res) => {
             where: { id: scmIntegrationId },
         });
 
-        if (!integration) {
+        // An integration can only be used inside the place it was added to
+        if (!integration || !(await isIntegrationAbove(integration, id))) {
             return res.status(404).json({ error: 'SCM integration not found.' });
         }
         
@@ -861,10 +853,15 @@ router.post('/:projectId/link-security-tool', protect, async (req, res) => {
       return res.status(404).json({ error: 'Project not found.' });
     }
     
+    const integration = await prisma.securityToolIntegration.findUnique({ where: { id: String(securityToolIntegrationId) } });
+    if (!integration || !(await isIntegrationAbove(integration, projectId))) {
+      return res.status(404).json({ error: 'Security tool integration not found.' });
+    }
+
     // Merge the new tool ID into the existing JSON object
     const updatedToolIds = {
       ...project.toolSpecificIds,
-      [provider.toLowerCase()]: toolSpecificId
+      [String(provider).toLowerCase()]: toolSpecificId
     };
 
     await prisma.project.update({

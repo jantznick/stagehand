@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import useAuthStore from '../stores/useAuthStore';
 import logo from '../logo.png';
+import { PRODUCT_NAME } from 'product';
 
 const MagicLinkVerifyPage = () => {
     const navigate = useNavigate();
@@ -36,8 +37,8 @@ const MagicLinkVerifyPage = () => {
         <div className="flex items-center justify-center min-h-screen bg-[var(--prussian-blue)] text-white">
             <div className="w-full max-w-md p-8 space-y-8 bg-white/5 rounded-2xl shadow-lg border border-white/10 text-center">
                 <div className="flex justify-center items-center space-x-3">
-                    <img className="h-12 w-auto" src={logo} alt="Stagehand logo" />
-                    <span className="text-4xl font-extrabold text-[var(--xanthous)]">Stagehand</span>
+                    <img className="h-12 w-auto" src={logo} alt="" />
+                    <span className="text-4xl font-extrabold text-[var(--xanthous)]">{PRODUCT_NAME}</span>
                 </div>
                 
                 <div className="pt-4">

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import logo from '../logo.png';
+import { PRODUCT_NAME } from 'product';
 
 const MailIcon = (props) => (
     <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
@@ -33,6 +34,8 @@ const AuthForm = ({
     footerContent,
     domainCheckMessage,
     onMagicLinkClick,
+    ssoText,
+    onSsoClick,
     verificationCode,
     setVerificationCode,
     useMagicLink,
@@ -52,14 +55,26 @@ const AuthForm = ({
             <div className="w-full max-w-md p-8 space-y-8 bg-white/5 rounded-2xl shadow-lg border border-white/10 text-white">
                 <div>
                     <div className="flex justify-center items-center space-x-3">
-                        <img className="h-12 w-auto" src={logo} alt="Stagehand logo" />
-                        <span className="text-4xl font-extrabold text-[var(--xanthous)]">Stagehand</span>
+                        <img className="h-12 w-auto" src={logo} alt="" />
+                        <span className="text-4xl font-extrabold text-[var(--xanthous)]">{PRODUCT_NAME}</span>
                     </div>
                     <h2 className="mt-6 text-center text-3xl font-extrabold">{title}</h2>
                     {subtitle && (
                         <p className="mt-2 text-center text-sm text-gray-400">{subtitle}</p>
                     )}
                 </div>
+                {ssoText && (
+                    <div className="space-y-6">
+                        <button
+                            type="button"
+                            onClick={onSsoClick}
+                            className="w-full flex justify-center py-3 px-4 text-sm font-medium rounded-md text-[var(--prussian-blue)] bg-[var(--orange-wheel)] hover:bg-opacity-90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--orange-wheel)]"
+                        >
+                            {ssoText}
+                        </button>
+                        <p className="text-center text-sm text-gray-400">or with a password</p>
+                    </div>
+                )}
                 <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
                     <div className="space-y-4">
                         {email !== undefined && setEmail !== undefined && (
@@ -104,7 +119,7 @@ const AuthForm = ({
                                 />
                             </div>
                         )}
-                        {formType === 'register' && (
+                        {formType === 'register' && setUseMagicLink && (
                             <div className="flex items-center justify-center">
                                 <div className="flex items-center">
                                     <input
@@ -121,7 +136,7 @@ const AuthForm = ({
                                 </div>
                             </div>
                         )}
-                        {formType === 'login' && password !== undefined && (
+                        {formType === 'login' && password !== undefined && onMagicLinkClick && (
                             <>
                                 <div className="relative flex items-center justify-center">
                                     <div className="absolute inset-0 flex items-center">

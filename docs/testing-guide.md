@@ -2,7 +2,7 @@
 
 This document outlines the test users created by the seed script and the expected permissions for each. This allows for manual verification of the application's hierarchical role-based access control (RBAC).
 
-**Universal Password:** `password123`
+**Password:** the seed script makes one for all test users and prints it.
 
 ---
 

@@ -1,16 +1,14 @@
 // OIDC routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
-import { checkPermission } from '../utils/permissions.js';
-import { encrypt, decrypt } from '../utils/crypto.js';
+import { checkPermission, resolveGrantableRole } from '../utils/permissions.js';
+import { encrypt } from '../utils/crypto.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
-// TODO: In a real app, clientSecret should be encrypted at rest.
-// We'll add this later. For now, it's stored in plaintext.
+// The client secret is stored encrypted and never sent back.
 
 // GET /api/v1/organizations/:orgId/oidc
 // Gets the OIDC configuration for an organization.
@@ -47,7 +45,7 @@ router.get('/organizations/:orgId/oidc', protect, async (req, res) => {
 router.post('/organizations/:orgId/oidc', protect, async (req, res) => {
   const { orgId } = req.params;
   const user = req.user;
-  const { isEnabled, issuer, clientId, clientSecret, authorizationUrl, tokenUrl, userInfoUrl, defaultRoleId, buttonText } = req.body;
+  const { isEnabled, issuer, clientId, clientSecret, authorizationUrl, tokenUrl, userInfoUrl, defaultRoleId, defaultRole, buttonText } = req.body;
 
   if (!issuer || !clientId || !clientSecret || !authorizationUrl || !tokenUrl || !userInfoUrl) {
     return res.status(400).json({ error: 'issuer, clientId, clientSecret, authorizationUrl, tokenUrl, and userInfoUrl are required.' });
@@ -67,6 +65,12 @@ router.post('/organizations/:orgId/oidc', protect, async (req, res) => {
         return res.status(409).json({ error: 'OIDC configuration already exists for this organization. Use PUT to update.' });
     }
 
+    const grant = (defaultRoleId || defaultRole)
+      && await resolveGrantableRole(user, 'organization', orgId, { roleId: defaultRoleId, role: defaultRole });
+    if (!grant && (defaultRoleId || defaultRole)) {
+      return res.status(400).json({ error: 'That default role cannot be given here.' });
+    }
+
     const data = {
       organizationId: orgId,
       isEnabled: isEnabled || false,
@@ -76,7 +80,7 @@ router.post('/organizations/:orgId/oidc', protect, async (req, res) => {
       authorizationUrl,
       tokenUrl,
       userInfoUrl,
-      defaultRoleId,
+      defaultRoleId: grant ? grant.id : null,
       buttonText,
     };
 
@@ -97,7 +101,7 @@ router.post('/organizations/:orgId/oidc', protect, async (req, res) => {
 router.put('/organizations/:orgId/oidc', protect, async (req, res) => {
     const { orgId } = req.params;
     const user = req.user;
-    const { isEnabled, issuer, clientId, clientSecret, authorizationUrl, tokenUrl, userInfoUrl, defaultRoleId, buttonText } = req.body;
+    const { isEnabled, issuer, clientId, clientSecret, authorizationUrl, tokenUrl, userInfoUrl, defaultRoleId, defaultRole, buttonText } = req.body;
 
     try {
         const hasAccess = await checkPermission(user, 'organization:update', 'organization', orgId);
@@ -115,7 +119,11 @@ router.put('/organizations/:orgId/oidc', protect, async (req, res) => {
         if (authorizationUrl) dataToUpdate.authorizationUrl = authorizationUrl;
         if (tokenUrl) dataToUpdate.tokenUrl = tokenUrl;
         if (userInfoUrl) dataToUpdate.userInfoUrl = userInfoUrl;
-        if (defaultRoleId) dataToUpdate.defaultRoleId = defaultRoleId;
+        if (defaultRoleId || defaultRole) {
+            const grant = await resolveGrantableRole(user, 'organization', orgId, { roleId: defaultRoleId, role: defaultRole });
+            if (!grant) return res.status(400).json({ error: 'That default role cannot be given here.' });
+            dataToUpdate.defaultRoleId = grant.id;
+        }
         if (buttonText !== undefined) dataToUpdate.buttonText = buttonText;
 
         const updatedConfig = await prisma.oIDCConfiguration.update({

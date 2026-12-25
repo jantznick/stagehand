@@ -1,5 +1,4 @@
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+import { prisma } from '../db.js';
 
 /**
  * Adds a technology to a project. It handles both creating a new technology

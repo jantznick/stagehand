@@ -1,9 +1,8 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { isSuperAdmin } from '../middleware/adminAuth.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // All routes in this file are protected and require super admin privileges

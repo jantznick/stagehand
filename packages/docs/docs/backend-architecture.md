@@ -114,5 +114,3 @@ The DAST (Dynamic Application Security Testing) scanning feature provides automa
 *   **`/api/projects/:id/dast/*`:** RESTful endpoints for scan management (launch, status, results, cancel).
 *   **Real-time Updates:** Polling-based progress monitoring with intelligent fallback.
 *   **Detailed Reporting:** Comprehensive scan information including crawled pages and ZAP statistics.
-
-For detailed DAST scanning documentation, see [DAST Scanning Feature](../dast-scanning-feature.md) and [DAST Scans API](../api/dast-scans.md). 

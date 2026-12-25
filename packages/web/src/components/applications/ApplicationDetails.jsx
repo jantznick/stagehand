@@ -12,8 +12,6 @@ import LinkSecurityToolControl from './LinkSecurityToolControl';
 import RepoStats from './RepoStats';
 import FindingList from '../findings/FindingList';
 import FindingsSeverityChart from '../findings/FindingsSeverityChart';
-import DastScanManager from './DastScanManager';
-import SastScanManager from './SastScanManager';
 import AddFindingModal from '../../components/findings/AddFindingModal';
 
 import { Plus } from 'lucide-react';
@@ -359,12 +357,6 @@ const ApplicationDetails = ({ project }) => {
 
 				{activeTab === 'Security' && (
 					<div className="space-y-8">
-						{/* SAST Scanning Section */}
-						<SastScanManager project={project} />
-
-						{/* DAST Scanning Section */}
-						<DastScanManager project={project} />
-
 						{/* Existing Security Findings Section */}
 						<div className="space-y-6">
 							<div className="flex justify-between items-center">

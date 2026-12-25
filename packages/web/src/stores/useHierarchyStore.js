@@ -74,6 +74,8 @@ const useHierarchyStore = create((set, get) => {
     return {
     ...initialState,
 
+    clearHierarchy: () => set(initialState),
+
     getDisplayName: (type, form = 'singular') => {
         const { activeOrganization } = get();
         const customNames = activeOrganization?.hierarchyDisplayNames;

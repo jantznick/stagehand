@@ -13,9 +13,9 @@ const spec = buildOpenAPISpec();
 const outputPath = join(__dirname, 'openapi-spec.json');
 writeFileSync(outputPath, JSON.stringify(spec, null, 2));
 
-console.log(`✅ OpenAPI specification built successfully!`);
-console.log(`📁 Output: ${outputPath}`);
-console.log(`📊 Spec includes:`);
+console.log(`OpenAPI specification built successfully!`);
+console.log(`Output: ${outputPath}`);
+console.log(`Spec includes:`);
 console.log(`   - ${Object.keys(spec.paths).length} endpoints`);
 console.log(`   - ${Object.keys(spec.components.schemas).length} schemas`);
 console.log(`   - ${spec.tags?.length || 0} tags`); 

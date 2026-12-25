@@ -198,7 +198,7 @@ const FindingList = (props) => {
       <div className="text-center py-10 px-4 border-2 border-dashed border-gray-700 rounded-lg">
         <h3 className="text-lg font-medium text-white">No Findings Yet</h3>
         <p className="text-sm text-gray-400 mt-2 max-w-md mx-auto">
-            Launch a DAST scan from the Security tab, or link this project to a repository and run a sync to pull in vulnerability data from sources like Dependabot or Snyk.
+            Link this project to a repository and run a sync to pull in vulnerability data from sources like Dependabot or Snyk.
         </p>
       </div>
     );

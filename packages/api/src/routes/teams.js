@@ -1,11 +1,10 @@
 // Team routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { checkPermission, getVisibleResourceIds } from '../utils/permissions.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // All routes in this file are protected
@@ -24,15 +23,14 @@ router.get('/:id', async (req, res) => {
     try {
         const team = await prisma.team.findUnique({
             where: { id },
-            include: {
-                projects: true,
-            }
+            include: { projects: true },
         });
 
         if (!team) {
             return res.status(404).json({ error: 'Team not found.' });
         }
 
+        if (!(await checkPermission(req.user, 'project:read', 'team', id))) team.projects = [];
         res.status(200).json(team);
 
     } catch (error) {

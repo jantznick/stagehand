@@ -1,4 +1,5 @@
 import React from 'react';
+import { PRODUCT_NAME } from 'product';
 import {
   Body,
   Button,
@@ -78,10 +79,10 @@ export function NewUserWelcome({
   return (
   <Html>
     <Head />
-    <Preview>Welcome to Stagehand</Preview>
+    <Preview>Welcome to {PRODUCT_NAME}</Preview>
     <Body style={main}>
       <Container style={container}>
-        <Heading style={heading}>Welcome to Stagehand!</Heading>
+        <Heading style={heading}>Welcome to {PRODUCT_NAME}!</Heading>
         <Text style={{ ...text, textAlign: 'center' }}>
           Hi {firstName},
         </Text>

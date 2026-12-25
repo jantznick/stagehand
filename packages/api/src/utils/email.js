@@ -1,34 +1,28 @@
 import { Resend } from 'resend';
 import * as React from 'react';
-import 'dotenv/config';
+import { PRODUCT_NAME } from 'product';
+import { config } from '../config.js';
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Resend refuses to be created without a key
+const resend = config.emailEnabled ? new Resend(process.env.RESEND_API_KEY) : null;
+const from = process.env.EMAIL_FROM || `${PRODUCT_NAME} <onboarding@resend.dev>`;
 
 export const sendEmail = async ({ to, subject, react }) => {
   // 1. Input validation
   if (!to || !subject || !react) {
-    console.warn('Missing required email parameters:', { to, subject, react });
+    console.warn('Missing required email parameters:', { subject });
     return { success: false, error: 'Missing required email parameters: to, subject, or react' };
   }
 
-  // 2. Check for Resend API key
-  if (!process.env.RESEND_API_KEY) {
-    const errorMessage = `RESEND_API_KEY is not set. Email to "${to}" with subject "${subject}" was not sent.`;
-    
-    // 3. Environment-based handling
-    const nodeEnv = process.env.NODE_ENV || 'development';
-    if (nodeEnv === 'production' || nodeEnv === 'prod') {
-      console.error(errorMessage);
-      throw new Error('Email service is not configured. RESEND_API_KEY is missing in production.');
-    } else {
-      console.log(errorMessage);
-      return { success: false, error: 'Email service not configured. Check logs for details.' };
-    }
+  // 2. Without an email service nothing is sent; the caller goes on. The address and link are not logged.
+  if (!resend) {
+    console.warn(`Email is not configured (RESEND_API_KEY): "${subject}" was not sent.`);
+    return { success: false, error: 'Email service not configured.' };
   }
 
   try {
     const { data, error } = await resend.emails.send({
-      from: 'Stagehand <donotreply@mail.stagehand.creativeendurancelab.com>', // TODO: This should be a configured domain
+      from,
       to,
       subject,
       react,

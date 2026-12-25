@@ -1,192 +1,175 @@
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from '../db.js';
 
 /**
- * Checks if a user has a specific permission for a given resource,
- * considering their direct roles and the roles of any teams they are in,
- * respecting the resource hierarchy.
+ * Who may do what.
  *
- * @param {object} user - The user object from req.user, must include memberships and teamMemberships.
- * @param {string} requiredPermission - The permission string to check for (e.g., 'project:update').
- * @param {string} resourceType - The type of resource ('organization', 'company', 'team', 'project').
- * @param {string} resourceId - The ID of the resource to check against.
- * @returns {Promise<boolean>} - True if the user has the permission, false otherwise.
+ * A membership gives a role on one place in the tree organization > company > team > project.
+ * The role's permissions apply there and to everything below it, never above or beside it.
+ *   - userId set:  the person holds the role on the one place the row names.
+ *   - userId empty, teamId set: everyone in that team (TeamMember) holds the role on the
+ *     organization, company or project the row names, or on the team itself if it names none.
+ * A role only counts inside the organization that owns it.
+ */
+export const LEVELS = ['organization', 'company', 'team', 'project'];
+
+const isId = (value) => typeof value === 'string' && value.length > 0;
+export const isResourceType = (type) => LEVELS.includes(type);
+
+/** The place a membership row gives access to, as { level, id }, or null. */
+export function membershipResource(m) {
+    const order = m.userId ? ['organization', 'company', 'team', 'project'] : ['organization', 'company', 'project', 'team'];
+    for (const level of order) {
+        if (m[`${level}Id`]) return { level, id: m[`${level}Id`] };
+    }
+    return null;
+}
+
+/** Ids of the resource and everything above it, or null if it doesn't exist. */
+export async function getResourceAncestry(resourceType, resourceId) {
+    if (!isResourceType(resourceType) || !isId(resourceId)) return null;
+
+    if (resourceType === 'organization') {
+        const organization = await prisma.organization.findUnique({ where: { id: resourceId }, select: { id: true } });
+        return organization && { organization: organization.id };
+    }
+    if (resourceType === 'company') {
+        const company = await prisma.company.findUnique({ where: { id: resourceId }, select: { id: true, organizationId: true } });
+        return company && { company: company.id, organization: company.organizationId };
+    }
+    if (resourceType === 'team') {
+        const team = await prisma.team.findUnique({
+            where: { id: resourceId },
+            select: { id: true, company: { select: { id: true, organizationId: true } } },
+        });
+        return team && { team: team.id, company: team.company.id, organization: team.company.organizationId };
+    }
+    const project = await prisma.project.findUnique({
+        where: { id: resourceId },
+        select: { id: true, team: { select: { id: true, company: { select: { id: true, organizationId: true } } } } },
+    });
+    return project && {
+        project: project.id,
+        team: project.team.id,
+        company: project.team.company.id,
+        organization: project.team.company.organizationId,
+    };
+}
+
+/** Everything a user was given, directly or through a team: [{ level, id, organizationId, actions }]. */
+async function getGrants(user) {
+    if (!isId(user?.id)) return [];
+
+    const memberOf = await prisma.teamMember.findMany({ where: { userId: user.id }, select: { teamId: true } });
+    const teamIds = memberOf.map((m) => m.teamId);
+
+    const rows = await prisma.membership.findMany({
+        where: {
+            OR: [
+                { userId: user.id },
+                ...(teamIds.length > 0 ? [{ userId: null, teamId: { in: teamIds } }] : []),
+            ],
+        },
+        include: {
+            role: { select: { organizationId: true, permissions: { select: { action: true } } } },
+            team: { select: { company: { select: { organizationId: true } } } },
+        },
+    });
+
+    return rows.flatMap((row) => {
+        const resource = membershipResource(row);
+        if (!resource) return [];
+        // A team can't carry a role from another organization.
+        if (!row.userId && row.team.company.organizationId !== row.role.organizationId) return [];
+        return [{
+            ...resource,
+            organizationId: row.role.organizationId,
+            actions: new Set(row.role.permissions.map((p) => p.action)),
+        }];
+    });
+}
+
+/** All actions a user may take on one resource. */
+export async function getEffectiveActions(user, resourceType, resourceId) {
+    const ancestry = await getResourceAncestry(resourceType, resourceId);
+    if (!ancestry) return new Set();
+    const grants = await getGrants(user);
+    return new Set(grants
+        .filter((g) => g.organizationId === ancestry.organization && g.id === ancestry[g.level])
+        .flatMap((g) => [...g.actions]));
+}
+
+/**
+ * Whether a user may take one action on a resource.
+ * @param {object} user - req.user
+ * @param {string} requiredPermission - for example 'project:update'
+ * @param {string} resourceType - 'organization', 'company', 'team' or 'project'
+ * @param {string} resourceId
  */
 export async function checkPermission(user, requiredPermission, resourceType, resourceId) {
-    if (!user || !user.id) return false;
-
-    // 1. Get the full ancestry of the resource
-    const ancestors = await getResourceAncestry(resourceType, resourceId);
-    if (!ancestors) return false; // Resource not found
-
-    // 2. Gather all relevant role IDs from the user's direct memberships and team memberships
-    const userRoleIds = getUserRoleIdsForHierarchy(user, ancestors);
-    const teamRoleIds = await getTeamRoleIdsForHierarchy(user, ancestors);
-    const allRoleIds = [...new Set([...userRoleIds, ...teamRoleIds])];
-
-    if (allRoleIds.length === 0) return false;
-
-    // 3. Check if any of these roles contain the required permission
-    const permissionCount = await prisma.role.count({
-        where: {
-            id: { in: allRoleIds },
-            permissions: {
-                some: {
-                    action: requiredPermission
-                }
-            }
-        }
-    });
-
-    return permissionCount > 0;
+    return (await getEffectiveActions(user, resourceType, resourceId)).has(requiredPermission);
 }
 
-/**
- * Fetches the ancestry of a given resource.
- * @returns {Promise<object|null>} - An object containing the IDs of the resource and its parents, or null.
- */
-async function getResourceAncestry(resourceType, resourceId) {
-    let project, team, company, organization;
+// How to find rows of one type below a given place.
+const BELOW = {
+    organization: { organization: (id) => ({ id }) },
+    company: { organization: (id) => ({ organizationId: id }), company: (id) => ({ id }) },
+    team: {
+        organization: (id) => ({ company: { organizationId: id } }),
+        company: (id) => ({ companyId: id }),
+        team: (id) => ({ id }),
+    },
+    project: {
+        organization: (id) => ({ team: { company: { organizationId: id } } }),
+        company: (id) => ({ team: { companyId: id } }),
+        team: (id) => ({ teamId: id }),
+        project: (id) => ({ id }),
+    },
+};
 
-    if (resourceType === 'project') {
-        project = await prisma.project.findUnique({
-            where: { id: resourceId },
-            include: { team: { include: { company: true } } }
-        });
-        if (!project) return null;
-        team = project.team;
-        company = team.company;
-        organization = company.organization;
-    } else if (resourceType === 'team') {
-        team = await prisma.team.findUnique({
-            where: { id: resourceId },
-            include: { company: { include: { organization: true } } }
-        });
-        if (!team) return null;
-        company = team.company;
-        organization = company.organization;
-    } else if (resourceType === 'company') {
-        company = await prisma.company.findUnique({
-            where: { id: resourceId },
-            include: { organization: true }
-        });
-        if (!company) return null;
-        organization = company.organization;
-    } else if (resourceType === 'organization') {
-        organization = { id: resourceId };
-    } else {
-        return null;
-    }
-
-    return {
-        projectId: project?.id,
-        teamId: team?.id,
-        companyId: company?.id,
-        organizationId: organization?.id
-    };
-}
-
-/**
- * Gets role IDs from a user's direct memberships that apply to a given resource hierarchy.
- */
-function getUserRoleIdsForHierarchy(user, ancestors) {
-    return user.memberships
-        .filter(m =>
-            (m.organizationId && m.organizationId === ancestors.organizationId) ||
-            (m.companyId && m.companyId === ancestors.companyId) ||
-            (m.teamId && m.teamId === ancestors.teamId) ||
-            (m.projectId && m.projectId === ancestors.projectId)
-        )
-        .map(m => m.roleId);
-}
-
-/**
- * Gets role IDs from the teams a user is in, for roles that apply to a given resource hierarchy.
- */
-async function getTeamRoleIdsForHierarchy(user, ancestors) {
-    const teamIds = user.teamMemberships.map(tm => tm.teamId);
-    if (teamIds.length === 0) return [];
-
-    const teamMemberships = await prisma.membership.findMany({
-        where: {
-            teamId: { in: teamIds },
-            OR: [
-                { organizationId: ancestors.organizationId },
-                { companyId: ancestors.companyId },
-                { teamId: ancestors.teamId },
-                { projectId: ancestors.projectId }
-            ].filter(Boolean)
-        }
-    });
-
-    return teamMemberships.map(m => m.roleId);
-}
-
-/**
- * Gets all IDs of a given resource type that a user can see.
- */
+/** Ids of every resource of one type that a user may read. */
 export async function getVisibleResourceIds(user, resourceType) {
-    if (!user || !user.id) return [];
-    
-    // Get all roles for the user and their teams
-    const userRoleIds = user.memberships.map(m => m.roleId);
-    const teamMemberships = await prisma.membership.findMany({
-        where: { teamId: { in: user.teamMemberships.map(tm => tm.teamId) } }
-    });
-    const teamRoleIds = teamMemberships.map(m => m.roleId);
-    const allRoleIds = [...new Set([...userRoleIds, ...teamRoleIds])];
+    if (!isResourceType(resourceType)) return [];
+    const below = BELOW[resourceType];
+    const grants = (await getGrants(user)).filter((g) => g.actions.has(`${resourceType}:read`) && below[g.level]);
+    if (grants.length === 0) return [];
 
-    // Find all permissions for these roles that grant read access
-    const readPermissions = await prisma.permission.findMany({
+    const rows = await prisma[resourceType].findMany({
+        where: { OR: grants.map((g) => ({ AND: [below[g.level](g.id), below.organization(g.organizationId)] })) },
+        select: { id: true },
+    });
+    return rows.map((r) => r.id);
+}
+
+/** Whether a user has any access at all inside an organization. */
+export async function isOrganizationMember(user, organizationId) {
+    return (await getMemberOrganizationIds(user)).includes(organizationId);
+}
+
+/** Every organization a user has any access in. */
+export async function getMemberOrganizationIds(user) {
+    const ids = new Set();
+    for (const grant of await getGrants(user)) {
+        const ancestry = await getResourceAncestry(grant.level, grant.id);
+        if (ancestry && ancestry.organization === grant.organizationId) ids.add(ancestry.organization);
+    }
+    return [...ids];
+}
+
+/**
+ * The role to hand out on a resource, given by id or by name ("Reader", "EDITOR").
+ * Null unless it belongs to the resource's own organization and gives nothing the acting user lacks there.
+ */
+export async function resolveGrantableRole(user, resourceType, resourceId, { roleId, role } = {}) {
+    const ancestry = await getResourceAncestry(resourceType, resourceId);
+    if (!ancestry || (!isId(roleId) && !isId(role))) return null;
+    const found = await prisma.role.findFirst({
         where: {
-            roles: { some: { id: { in: allRoleIds } } },
-            action: { endsWith: ':read' }
-        }
+            organizationId: ancestry.organization,
+            ...(isId(roleId) ? { id: roleId } : { name: { equals: role, mode: 'insensitive' } }),
+        },
+        include: { permissions: { select: { action: true } } },
     });
-    const readableResourceTypes = new Set(readPermissions.map(p => p.resourceType.toLowerCase()));
-
-    if (!readableResourceTypes.has(resourceType)) {
-        return [];
-    }
-    
-    // For the given resource type, find all direct and inherited IDs
-    const directIds = new Set();
-    user.memberships.forEach(m => {
-        if (m[`${resourceType}Id`]) {
-            directIds.add(m[`${resourceType}Id`]);
-        }
-    });
-    teamMemberships.forEach(m => {
-        if (m[`${resourceType}Id`]) {
-            directIds.add(m[`${resourceType}Id`]);
-        }
-    });
-
-    const hierarchy = {
-        project: { parent: 'team', child: null },
-        team: { parent: 'company', child: 'projects' },
-        company: { parent: 'organization', child: 'teams' },
-        organization: { parent: null, child: 'companies' }
-    };
-
-    let parentResourceType = hierarchy[resourceType].parent;
-    if (!parentResourceType) {
-        return Array.from(directIds);
-    }
-
-    const parentIds = await getVisibleResourceIds(user, parentResourceType);
-
-    if(parentIds.length === 0) {
-        return Array.from(directIds);
-    }
-    
-    const children = await prisma[resourceType].findMany({
-        where: { [`${parentResourceType}Id`]: { in: parentIds } },
-        select: { id: true }
-    });
-    
-    children.forEach(c => directIds.add(c.id));
-    
-    return Array.from(directIds);
-} 
+    if (!found) return null;
+    const own = await getEffectiveActions(user, resourceType, resourceId);
+    return found.permissions.every((p) => own.has(p.action)) ? found : null;
+}

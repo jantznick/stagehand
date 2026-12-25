@@ -58,9 +58,13 @@ const useMembershipStore = create((set) => {
         removeMember: async (membershipId) => {
             set({ loading: true, error: null });
             try {
-                 await fetch(`/api/v1/memberships/${membershipId}`, {
+                const response = await fetch(`/api/v1/memberships/${membershipId}`, {
                     method: 'DELETE',
                 });
+                if (!response.ok) {
+                    const err = await response.json();
+                    throw new Error(err.error || 'Failed to remove member');
+                }
                 set((state) => ({
                     members: state.members.filter((m) => m.id !== membershipId),
                     loading: false,
@@ -96,7 +100,6 @@ const useMembershipStore = create((set) => {
 
         resendInvitation: async (userId) => {
             set({ loading: true, error: null, invitationLink: null });
-			console.log('resendInvitation', userId);
             try {
                 const response = await fetch('/api/v1/invitations/resend', {
                     method: 'POST',

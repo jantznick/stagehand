@@ -36,7 +36,7 @@ const HierarchySettings = () => {
             setDisplayNames(initialNames);
 
             const membership = user.memberships.find(m => m.organizationId === activeOrganization.id);
-            setIsAdmin(membership?.role === 'ADMIN');
+            setIsAdmin(membership?.effectiveRole === 'ADMIN');
         }
     }, [activeOrganization, getDisplayName, user.memberships]);
 

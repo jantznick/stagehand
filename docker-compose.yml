@@ -1,9 +1,8 @@
 services:
   database:
     image: postgres:16-alpine
-    container_name: stagehand-db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - stagehand-db-data:/var/lib/postgresql/data
     environment:
@@ -22,9 +21,8 @@ services:
       dockerfile: packages/api/Dockerfile.dev
     working_dir: /app
     command: sh -c "./packages/api/entrypoint.dev.sh"
-    container_name: stagehand-api
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     volumes:
       - .:/app
       - /app/node_modules
@@ -42,9 +40,10 @@ services:
       dockerfile: packages/web/Dockerfile.dev
     working_dir: /app
     command: npm run dev --workspace=web
-    container_name: stagehand-web
+    environment:
+      - VITE_API_PROXY_TARGET=http://api:3001
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - .:/app
       - /app/node_modules
@@ -57,37 +56,20 @@ services:
       dockerfile: packages/docs/Dockerfile.dev
     working_dir: /app
     command: npm run start --workspace=packages/docs
-    container_name: stagehand-docs
     ports:
-      - "3002:3002"
+      - "127.0.0.1:3002:3002"
     volumes:
       - .:/app
       - /app/node_modules
     depends_on:
       - api
 
-  # semgrep-scanner:
-  #   build:
-  #     context: ./packages/semgrep-scanner
-  #     dockerfile: Dockerfile
-  #   working_dir: /usr/src/app
-  #   command: npm run dev
-  #   container_name: stagehand-semgrep-scanner
-  #   ports:
-  #     - "3003:8080" # Map internal port 8080 to host port 3003
-  #   volumes:
-  #     - ./packages/semgrep-scanner:/usr/src/app
-  #     - /usr/src/app/node_modules
-  #   env_file: ".env"
-  #   depends_on:
-  #     - api
   worker:
     build:
       context: .
       dockerfile: packages/api/Dockerfile.dev
     working_dir: /app
     command: npm run start:worker --workspace=api
-    container_name: stagehand-worker
     volumes:
       - .:/app
       - /app/node_modules
@@ -99,25 +81,6 @@ services:
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB}?schema=public
 
-  # zap:
-  #   image: softwaresecurityproject/zap-stable:latest
-  #   container_name: stagehand-zap
-  #   command: bash -c "/zap/zap.sh -daemon -port 8080 -host 0.0.0.0 -config api.key=${ZAP_API_KEY}"
-  #   ports:
-  #     - "8080:8080"
-  #   volumes:
-  #     - zap-data:/zap/wrk
-  #   restart: unless-stopped
-  #   deploy:
-  #     resources:
-  #       limits:
-  #         memory: 3g
-  #       reservations:
-  #         memory: 1g
-
 volumes:
   stagehand-db-data:
-  # zap-data:
   uploads-data:
-  # zap-data:
-  # zap-sessions:

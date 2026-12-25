@@ -1,10 +1,9 @@
 // Technology routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // All routes in this file are protected
@@ -18,7 +17,7 @@ router.get('/', async (req, res) => {
     const technologies = await prisma.technology.findMany({
       where: {
         name: {
-          contains: search || '',
+          contains: typeof search === 'string' ? search : '',
           mode: 'insensitive', // Case-insensitive search
         },
       },

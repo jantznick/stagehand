@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Toaster } from 'react-hot-toast';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import useAuthStore from './stores/useAuthStore';
@@ -29,11 +29,10 @@ const AppContent = () => {
     const { fetchHierarchy, hierarchy, setInitialActiveItems, activeOrganization, setActiveItemsFromUrl } = useHierarchyStore();
     const location = useLocation();
 
+    const [ready, setReady] = useState(false);
+
     useEffect(() => {
-        const initializeApp = async () => {
-            await checkAuth();
-        };
-        initializeApp();
+        checkAuth().finally(() => setReady(true));
     }, [checkAuth]);
 
   useEffect(() => {
@@ -52,6 +51,9 @@ const AppContent = () => {
             }
         }
     }, [user, hierarchy, activeOrganization, location.pathname, setInitialActiveItems, setActiveItemsFromUrl]);
+
+    // Until the session is known, a reload would send signed-in people away from the page they are on
+    if (!ready) return null;
 
     return (
         <div className="flex h-screen bg-[var(--prussian-blue)] text-white">

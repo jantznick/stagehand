@@ -1,4 +1,5 @@
 import React from 'react';
+import { PRODUCT_NAME } from 'product';
 import {
   Body,
   Button,
@@ -60,7 +61,7 @@ export const ForgotPassword = ({
 }) => (
   <Html>
     <Head />
-    <Preview>Reset your Stagehand password</Preview>
+    <Preview>Reset your {PRODUCT_NAME} password</Preview>
     <Body style={main}>
       <Container style={container}>
         <Heading style={heading}>Reset Your Password</Heading>
@@ -74,7 +75,7 @@ export const ForgotPassword = ({
             textAlign: 'center',
           }}
         >
-          Someone recently requested a password change for your Stagehand account. If this was you, you can set a new password here:
+          Someone recently requested a password change for your {PRODUCT_NAME} account. If this was you, you can set a new password here:
         </Text>
         <Button style={btn} href={resetLink}>
           Reset Password

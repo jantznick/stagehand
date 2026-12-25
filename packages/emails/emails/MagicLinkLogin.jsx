@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from 'product';
 import {
   Body,
   Button,
@@ -14,13 +15,13 @@ import * as React from 'react';
 export const MagicLinkLogin = ({ magicLink }) => (
   <Html>
     <Head />
-    <Preview>Your Magic Login Link for Stagehand</Preview>
+    <Preview>Your Magic Login Link for {PRODUCT_NAME}</Preview>
     <Body style={main}>
       <Container style={container}>
-        <Heading style={h1}>Log in to Stagehand</Heading>
+        <Heading style={h1}>Log in to {PRODUCT_NAME}</Heading>
         <Section>
           <Text style={text}>
-            Welcome! Click the button below to securely log in to your Stagehand account. This link will expire in 15 minutes and can only be used once.
+            Welcome! Click the button below to securely log in to your {PRODUCT_NAME} account. This link will expire in 15 minutes and can only be used once.
           </Text>
           <Button style={button} href={magicLink}>
             Log In

@@ -1,14 +1,15 @@
 // Integration routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import jwt from 'jsonwebtoken';
+import { config } from '../config.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { checkPermission } from '../utils/permissions.js';
 import { encrypt, decrypt } from '../utils/crypto.js';
+import { areProjectsWithin, integrationResource, withoutSecrets } from '../utils/integrations.js';
 import { syncGitHubFindings } from '../utils/findings.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // All routes in this file are protected
@@ -20,10 +21,12 @@ router.use(protect);
  * @access Private
  */
 router.post('/github/auth-start', async (req, res) => {
-	console.log('--- GITHUB AUTH START ---');
-	console.log(process.env.GITHUB_APP_ID);
   const { resourceType, resourceId } = req.body;
   const { id: userId } = req.user;
+
+  if (!process.env.JWT_SECRET || !process.env.GITHUB_APP_NAME) {
+    return res.status(503).json({ error: 'The GitHub integration is not set up on this server.' });
+  }
 
   if (!resourceType || !resourceId) {
     return res.status(400).json({ error: 'resourceType and resourceId are required.' });
@@ -41,7 +44,6 @@ router.post('/github/auth-start', async (req, res) => {
   const githubAppUrl = `https://github.com/apps/${process.env.GITHUB_APP_NAME}/installations/new`;
   
   const installUrl = `${githubAppUrl}?state=${state}`;
-  console.log(installUrl);
 
   res.status(200).json({ installUrl });
 });
@@ -61,6 +63,11 @@ router.get('/github/callback', async (req, res) => {
     try {
         const decodedState = jwt.verify(state, process.env.JWT_SECRET);
         const { userId, resourceType, resourceId } = decodedState;
+
+        // The person coming back must be the one who started this, and still be allowed to.
+        if (userId !== req.user.id || !(await checkPermission(req.user, 'integration:create', resourceType, resourceId))) {
+            return res.status(403).json({ error: 'You are not authorized to add integrations to this resource.' });
+        }
 
         // --- Environment Variable Check ---
         if (!process.env.GITHUB_APP_ID || !process.env.GITHUB_PRIVATE_KEY) {
@@ -120,14 +127,7 @@ router.get('/github/callback', async (req, res) => {
             }
         });
 
-        if (!process.env.WEB_URL) {
-            console.error('FATAL: WEB_URL is not set in the environment. Cannot redirect.');
-            // We can't redirect, but the integration was successful.
-            // Send a success response instead of leaving the user hanging.
-            return res.status(200).json({ message: 'GitHub integration successful, but redirect failed due to server configuration.' });
-        }
-
-        const redirectUrl = new URL(`${process.env.WEB_URL}/settings/${resourceType}/${resourceId}`);
+        const redirectUrl = new URL(`${config.webUrl}/settings/${resourceType}/${resourceId}`);
         redirectUrl.searchParams.set('integration_success', 'true');
         res.redirect(redirectUrl.toString());
 
@@ -157,7 +157,8 @@ router.get('/:id/repositories', async (req, res) => {
 
         // Basic permission check: For now, only the user who created it can fetch repos.
         // This can be expanded later to include resource admins.
-        if (integration.createdById !== userId) {
+        const place = integrationResource(integration);
+        if (integration.createdById !== userId || !place || !(await checkPermission(req.user, 'integration:read', place.type, place.id))) {
             return res.status(403).json({ error: 'You are not authorized to access repositories for this integration.' });
         }
         
@@ -211,7 +212,7 @@ router.get('/', async (req, res) => {
                 createdAt: 'desc'
             }
         });
-        res.status(200).json(integrations);
+        res.status(200).json(integrations.map(withoutSecrets));
     } catch (error) {
         console.error('Get integrations error:', error);
         res.status(500).json({ error: 'Failed to retrieve integrations.' });
@@ -286,18 +287,13 @@ router.post('/:integrationId/sync', async (req, res) => {
       return res.status(404).json({ error: 'Integration not found.' });
     }
 
-    // A simple permission check: Can the user view the integration's parent resource?
-    const resourceType = integration.organizationId ? 'organization' : integration.companyId ? 'company' : 'team';
-    const resourceId = integration.organizationId || integration.companyId || integration.teamId;
-    
-    if (resourceId) {
-        const canView = await checkPermission(req.user, 'integration:sync', resourceType, resourceId);
-        if (!canView) {
-            return res.status(403).json({ error: 'You are not authorized to sync this integration.' });
-        }
-    } else {
-        // Handle direct project integrations if necessary, though the primary model is hierarchy-based
-        return res.status(403).json({ error: 'Sync is not supported for this integration type yet.' });
+    const place = integrationResource(integration);
+    if (!place || !(await checkPermission(req.user, 'integration:sync', place.type, place.id))) {
+        return res.status(403).json({ error: 'You are not authorized to sync this integration.' });
+    }
+
+    if (!(await areProjectsWithin(projectIds, place))) {
+        return res.status(403).json({ error: 'Every project must be inside the place this integration belongs to.' });
     }
 
     // Do not await this call. This allows us to send an immediate response to the client.
@@ -328,13 +324,9 @@ router.get('/:integrationId/sync-logs', async (req, res) => {
             return res.status(404).json({ error: 'Integration not found.' });
         }
 
-        const resourceType = ['organization', 'company', 'team', 'project'].find(r => integration[`${r}Id`]);
-        if (resourceType) {
-            const resourceId = integration[`${resourceType}Id`];
-            const canView = await checkPermission(req.user, 'integration:read', resourceType, resourceId);
-            if (!canView) {
-                return res.status(403).json({ error: 'You are not authorized to view logs for this integration.' });
-            }
+        const place = integrationResource(integration);
+        if (!place || !(await checkPermission(req.user, 'integration:read', place.type, place.id))) {
+            return res.status(403).json({ error: 'You are not authorized to view logs for this integration.' });
         }
 
         const logs = await prisma.integrationSyncLog.findMany({
@@ -349,21 +341,10 @@ router.get('/:integrationId/sync-logs', async (req, res) => {
     }
 });
 
-// Helper to consolidate deletion permission logic
+// Admins of the place it belongs to can delete an integration.
 const canUserDeleteIntegration = async (user, integration) => {
-    // Rule: The user who created the integration can delete it.
-    if (integration.createdById === user.id) {
-        return true;
-    }
-
-    // Rule: An admin of the attached resource can delete it.
-    const resourceType = ['organization', 'company', 'team', 'project'].find(r => integration[`${r}Id`]);
-    if (resourceType) {
-        const resourceId = integration[`${resourceType}Id`];
-        return await checkPermission(user, 'integration:delete', resourceType, resourceId);
-    }
-
-    return false;
-}
+    const place = integrationResource(integration);
+    return Boolean(place) && checkPermission(user, 'integration:delete', place.type, place.id);
+};
 
 export default router; 

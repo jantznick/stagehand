@@ -1,13 +1,12 @@
 // Background worker for processing asynchronous jobs
 
-import { PrismaClient } from '@prisma/client';
+import { prisma } from './db.js';
 import fs from 'fs';
-import path from 'path';
+import { pathToFileURL } from 'url';
 import csv from 'csv-parser';
 import * as fastcsv from 'fast-csv';
 import { lookupVulnerability, validateVulnerabilityId } from './utils/vulnerabilityLookup.js';
 
-const prisma = new PrismaClient();
 
 async function processJob(job) {
   console.log(`Processing job ${job.id}...`);
@@ -20,8 +19,15 @@ async function processJob(job) {
   const errors = [];
   const errorReportPath = `uploads/error-report-${job.id}.csv`;
 
+  const failJob = (error) => prisma.bulkUploadJob.update({
+    where: { id: job.id },
+    data: { status: 'FAILED', errorMessage: error.message, completedAt: new Date() },
+  }).catch((e) => console.error(`Could not mark job ${job.id} as failed:`, e));
+
   fs.createReadStream(job.storedFilepath)
+    .on('error', failJob)
     .pipe(csv())
+    .on('error', failJob)
     .on('data', (data) => results.push(data))
     .on('end', async () => {
       let processedRows = 0;
@@ -30,7 +36,7 @@ async function processJob(job) {
       try {
         for (const row of results) {
           try {
-            const { vulnerabilityId, source = 'Bulk Upload', status = 'NEW', metadata = {} } = row;
+            const { vulnerabilityId, source = 'Bulk Upload', status = 'NEW', metadata: notes } = row;
             let vulnerability;
 
             if (validateVulnerabilityId(vulnerabilityId)) {
@@ -54,7 +60,7 @@ async function processJob(job) {
                 status,
                 vulnerabilityId: vulnerability.vulnerabilityId,
                 metadata: {
-                  ...metadata,
+                  ...(notes ? { notes } : {}),
                   importedBy: job.initiatedById,
                   importDate: new Date().toISOString()
                 }
@@ -90,19 +96,12 @@ async function processJob(job) {
 
       } catch (error) {
         console.error(`Error processing job ${job.id}:`, error);
-        await prisma.bulkUploadJob.update({
-          where: { id: job.id },
-          data: {
-            status: 'FAILED',
-            errorMessage: error.message,
-          },
-        });
+        await failJob(error);
       }
     });
 }
 
 async function pollForJobs() {
-  console.log('Worker polling for new jobs...');
   try {
     const pendingJobs = await prisma.bulkUploadJob.findMany({
       where: { status: 'PENDING' },
@@ -119,10 +118,11 @@ async function pollForJobs() {
   }
 }
 
-function main() {
+export function startWorker() {
   console.log('Starting background worker...');
   // Run the job poller every 10 seconds
-  setInterval(pollForJobs, 10000);
+  return setInterval(pollForJobs, 10000);
 }
 
-main();
+// Also runs on its own: npm run start:worker
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) startWorker();

@@ -3,96 +3,47 @@
 // Hierarchy management endpoints
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
-import { getAncestors, getDescendants } from '../utils/hierarchy.js';
+import { getDescendants } from '../utils/hierarchy.js';
 import { checkPermission, getVisibleResourceIds } from '../utils/permissions.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 router.use(protect);
 
+const nameOnlyUnless = (readableIds) => (row) => (readableIds.includes(row.id) ? row : { ...row, description: null });
+
 router.get('/', async (req, res) => {
     try {
-        const user = req.user;
+        // What the person may read, by role. This is what decides; the rest only draws the tree.
+        const [orgIds, companyIds, teamIds, projectIds] = await Promise.all(
+            ['organization', 'company', 'team', 'project'].map((type) => getVisibleResourceIds(req.user, type)),
+        );
 
-        // 1. Fetch all of the user's DIRECT memberships. These are the source of truth for permissions.
+        // The levels above something visible are added by name only, so the tree has its branches.
+        const parents = async (model, ids, field) => (ids.length === 0 ? [] : (await prisma[model].findMany({
+            where: { id: { in: ids } }, select: { [field]: true },
+        })).map((row) => row[field]));
+        const finalProjectIds = projectIds;
+        const finalTeamIds = [...new Set([...teamIds, ...await parents('project', projectIds, 'teamId')])];
+        const finalCompanyIds = [...new Set([...companyIds, ...await parents('team', finalTeamIds, 'companyId')])];
+        const finalOrgIds = [...new Set([...orgIds, ...await parents('company', finalCompanyIds, 'organizationId')])];
+
         const memberships = await prisma.membership.findMany({
-            where: { userId: user.id },
-            select: {
-                organizationId: true,
-                companyId: true,
-                teamId: true,
-                projectId: true,
-            }
+            where: { userId: req.user.id }, select: { teamId: true, projectId: true },
         });
+        const directTeamIds = new Set(memberships.map((m) => m.teamId).filter(Boolean));
+        const directProjectIds = new Set(memberships.map((m) => m.projectId).filter(Boolean));
 
-        const directOrgIds = new Set(memberships.map(m => m.organizationId).filter(Boolean));
-        const directCompanyIds = new Set(memberships.map(m => m.companyId).filter(Boolean));
-        const directTeamIds = new Set(memberships.map(m => m.teamId).filter(Boolean));
-        const directProjectIds = new Set(memberships.map(m => m.projectId).filter(Boolean));
-
-        // 2. Fetch all DESCENDANTS of direct memberships. Any membership grants downward visibility.
-        const descendantCompanyIds = new Set();
-        if (directOrgIds.size > 0) {
-            const companies = await prisma.company.findMany({ where: { organizationId: { in: [...directOrgIds] } }, select: { id: true } });
-            companies.forEach(c => descendantCompanyIds.add(c.id));
-        }
-
-        const descendantTeamIds = new Set();
-        const companyIdsForTeamSearch = [...new Set([...directCompanyIds, ...descendantCompanyIds])];
-        if (companyIdsForTeamSearch.length > 0) {
-            const teams = await prisma.team.findMany({ where: { companyId: { in: companyIdsForTeamSearch } }, select: { id: true } });
-            teams.forEach(t => descendantTeamIds.add(t.id));
-        }
-
-        const descendantProjectIds = new Set();
-        const teamIdsForProjectSearch = [...new Set([...directTeamIds, ...descendantTeamIds])];
-        if (teamIdsForProjectSearch.length > 0) {
-            const projects = await prisma.project.findMany({ where: { teamId: { in: teamIdsForProjectSearch } }, select: { id: true } });
-            projects.forEach(p => descendantProjectIds.add(p.id));
-        }
-
-        // 3. This gives us the complete set of items the user has permission to see/access.
-        const accessibleProjectIds = new Set([...directProjectIds, ...descendantProjectIds]);
-        const accessibleTeamIds = new Set([...directTeamIds, ...descendantTeamIds]);
-        const accessibleCompanyIds = new Set([...directCompanyIds, ...descendantCompanyIds]);
-        const accessibleOrgIds = new Set(directOrgIds);
-
-        // 4. Fetch ANCESTORS of all accessible items purely for UI context.
-        // These do NOT grant permissions, they just build the tree structure.
-        const ancestorTeamIds = new Set();
-        if (accessibleProjectIds.size > 0) {
-            const projects = await prisma.project.findMany({ where: { id: { in: [...accessibleProjectIds] } }, select: { teamId: true } });
-            projects.forEach(p => p.teamId && ancestorTeamIds.add(p.teamId));
-        }
-
-        const ancestorCompanyIds = new Set();
-        const teamsForCompanySearch = [...new Set([...accessibleTeamIds, ...ancestorTeamIds])];
-        if (teamsForCompanySearch.length > 0) {
-            const teams = await prisma.team.findMany({ where: { id: { in: teamsForCompanySearch } }, select: { companyId: true } });
-            teams.forEach(t => t.companyId && ancestorCompanyIds.add(t.companyId));
-        }
-        
-        const ancestorOrgIds = new Set();
-        const companiesForOrgSearch = [...new Set([...accessibleCompanyIds, ...ancestorCompanyIds])];
-        if (companiesForOrgSearch.length > 0) {
-            const companies = await prisma.company.findMany({ where: { id: { in: companiesForOrgSearch } }, select: { organizationId: true } });
-            companies.forEach(c => c.organizationId && ancestorOrgIds.add(c.organizationId));
-        }
-
-        // 5. Combine ACCESSIBLE and ANCESTOR IDs to get the final list of all models to fetch from the DB.
-        const finalOrgIds = [...new Set([...accessibleOrgIds, ...ancestorOrgIds])];
-        const finalCompanyIds = [...new Set([...accessibleCompanyIds, ...ancestorCompanyIds])];
-        const finalTeamIds = [...new Set([...accessibleTeamIds, ...ancestorTeamIds])];
-        const finalProjectIds = [...accessibleProjectIds];
-        
         // 6. Fetch all the necessary data in one batch.
         const [allOrgs, allCompanies, allTeams, allProjects] = await Promise.all([
-            prisma.organization.findMany({ where: { id: { in: finalOrgIds } } }),
-            prisma.company.findMany({ where: { id: { in: finalCompanyIds } } }),
-            prisma.team.findMany({ where: { id: { in: finalTeamIds } } }),
+            prisma.organization.findMany({
+                where: { id: { in: finalOrgIds } },
+                select: { id: true, name: true, description: true, accountType: true, defaultCompanyId: true, hierarchyDisplayNames: true },
+            }).then((rows) => rows.map(nameOnlyUnless(orgIds))),
+            prisma.company.findMany({ where: { id: { in: finalCompanyIds } } }).then((rows) => rows.map(nameOnlyUnless(companyIds))),
+            prisma.team.findMany({ where: { id: { in: finalTeamIds } } }).then((rows) => rows.map(nameOnlyUnless(teamIds))),
             prisma.project.findMany({ where: { id: { in: finalProjectIds } } })
         ]);
 
@@ -140,8 +91,8 @@ router.get('/', async (req, res) => {
 router.get('/:resourceType/:resourceId/projects', async (req, res) => {
     const { resourceType, resourceId } = req.params;
 
-    // First, ensure the user has permission to view the parent resource
-    const canView = await checkPermission(req.user, `${resourceType}:read`, resourceType, resourceId);
+    // The list is of projects, so reading projects is what counts
+    const canView = await checkPermission(req.user, 'project:read', resourceType, resourceId);
     if (!canView) {
         return res.status(403).json({ error: `You are not authorized to view this ${resourceType}.` });
     }
@@ -169,6 +120,7 @@ router.get('/:resourceType/:resourceId/projects', async (req, res) => {
                 id: true,
                 name: true,
                 repositoryUrl: true,
+                securityToolIntegrationId: true,
             },
             orderBy: {
                 name: 'asc'

@@ -177,7 +177,7 @@ const useIntegrationStore = create((set, get) => ({
 
   fetchLinkedProjects: async (integrationId, resourceType, resourceId) => {
     try {
-      const response = await fetch(`/api/v1/${resourceType}/${resourceId}/projects`);
+      const response = await fetch(`/api/v1/hierarchy/${resourceType}/${resourceId}/projects`);
       if (!response.ok) {
         throw new Error('Failed to fetch projects for the resource.');
       }

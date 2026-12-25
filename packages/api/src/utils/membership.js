@@ -1,6 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 
-const prisma = new PrismaClient();
 
 /**
  * Gets the name of a specific resource.
@@ -38,3 +37,19 @@ export const getMembershipDetails = async (resourceType, resourceId) => {
         return null;
     }
 }; 
+/** Ids of everyone with a direct membership anywhere in an organization. */
+export const getOrganizationUserIds = async (organizationId) => {
+    const rows = await prisma.membership.findMany({
+        where: {
+            userId: { not: null },
+            OR: [
+                { organizationId },
+                { company: { organizationId } },
+                { team: { company: { organizationId } } },
+                { project: { team: { company: { organizationId } } } },
+            ],
+        },
+        select: { userId: true },
+    });
+    return [...new Set(rows.map((row) => row.userId))];
+};

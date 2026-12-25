@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from 'product';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -21,7 +22,6 @@ import * as oidcSchemas from './schemas/oidc.js';
 import * as membershipSchemas from './schemas/membership.js';
 import * as integrationSchemas from './schemas/integration.js';
 import * as securityToolSchemas from './schemas/securityTool.js';
-import * as dastScanSchemas from './schemas/dastScan.js';
 
 import * as authPaths from './paths/auth.js';
 import * as companyPaths from './paths/company.js';
@@ -37,9 +37,6 @@ import * as oidcPaths from './paths/oidc.js';
 import * as membershipPaths from './paths/membership.js';
 import * as integrationPaths from './paths/integration.js';
 import * as securityToolPaths from './paths/securityTool.js';
-import * as dastScanPaths from './paths/dastScan.js';
-import * as sastScanPaths from './paths/sastScans.js';
-import * as internalPaths from './paths/internal.js';
 
 // Combine all schemas
 const schemas = {
@@ -58,7 +55,6 @@ const schemas = {
   ...membershipSchemas,
   ...integrationSchemas,
   ...securityToolSchemas,
-  ...dastScanSchemas,
 };
 
 // Combine all paths
@@ -77,9 +73,6 @@ const paths = {
   ...membershipPaths.membershipPaths,
   ...integrationPaths.integrationPaths,
   ...securityToolPaths.securityToolPaths,
-  ...dastScanPaths.dastScanPaths,
-  ...sastScanPaths.sastScanPaths,
-  ...internalPaths.internalPaths,
 };
 
 // Build the complete OpenAPI specification
@@ -87,17 +80,17 @@ export const buildOpenAPISpec = () => {
   return {
     openapi: '3.0.0',
     info: {
-      title: 'Stagehand API',
+      title: `${PRODUCT_NAME} API`,
       version: '1.0.0',
       description: 'A comprehensive API for managing security governance across organizational hierarchies',
       contact: {
-        name: 'Stagehand Development Team',
+        name: `${PRODUCT_NAME}`,
       },
     },
     servers: [
       {
-        url: process.env.API_URL || 'http://localhost:3001',
-        description: 'Development server',
+        url: '/',
+        description: 'This server',
       },
     ],
     components: {

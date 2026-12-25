@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { X, Link } from 'lucide-react';
 import useProjectStore from '../../stores/useProjectStore';
 import useIntegrationStore from '../../stores/useIntegrationStore';
+import { PRODUCT_NAME } from 'product';
 
 const LinkSecurityToolProjectsModal = ({ isOpen, onClose, integration, resourceType, resourceId }) => {
   const [snykProjects, setSnykProjects] = useState([]);
@@ -51,7 +52,7 @@ const LinkSecurityToolProjectsModal = ({ isOpen, onClose, integration, resourceT
   
   const handleLink = async () => {
     if (!selectedStagehandProject || !selectedSnykProject) {
-        setError('Please select both a Snyk project and a Stagehand project.');
+        setError('Please select both a Snyk project and a project here.');
         return;
     }
     setError(null);
@@ -98,7 +99,7 @@ const LinkSecurityToolProjectsModal = ({ isOpen, onClose, integration, resourceT
                     </select>
                 </div>
                 <div className="flex-1">
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Stagehand Projects</label>
+                    <label className="block text-sm font-medium text-gray-300 mb-1">{PRODUCT_NAME} Projects</label>
                     <select value={selectedStagehandProject} onChange={e => setSelectedStagehandProject(e.target.value)} className="w-full p-2 bg-white/5 border border-white/10 rounded-lg">
                         <option value="">Select a project...</option>
                         {stagehandProjects.filter(p => !p.toolSpecificIds?.snyk).map(proj => <option key={proj.id} value={proj.id}>{proj.name}</option>)}

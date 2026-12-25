@@ -1,13 +1,13 @@
 // Security tool routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { checkPermission } from '../utils/permissions.js';
 import { encrypt, decrypt } from '../utils/crypto.js';
+import { areProjectsWithin, integrationResource, withoutSecrets } from '../utils/integrations.js';
 import { syncSnykFindings } from '../utils/findings.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // All routes in this file are protected
@@ -18,7 +18,7 @@ router.post('/', async (req, res) => {
     const { provider, type, displayName, credentials, resourceType, resourceId } = req.body;
     const { id: userId } = req.user;
 
-    if (!provider || !type || !credentials || !resourceType || !resourceId) {
+    if (!provider || !type || !credentials || !['organization', 'company', 'team'].includes(resourceType) || !resourceId) {
         return res.status(400).json({ error: 'Missing required fields for creating a security tool integration.' });
     }
 
@@ -41,7 +41,7 @@ router.post('/', async (req, res) => {
             }
         });
 
-        res.status(201).json(integration);
+        res.status(201).json(withoutSecrets(integration));
 
     } catch (error) {
         console.error('Failed to create security tool integration:', error);
@@ -94,6 +94,7 @@ router.get('/', async (req, res) => {
                 ]
             };
         } else {
+            // resourceType is one of the known levels: checkPermission refuses anything else
             whereClause = {
                 [`${resourceType}Id`]: resourceId
             };
@@ -105,7 +106,7 @@ router.get('/', async (req, res) => {
                 createdAt: 'desc'
             }
         });
-        res.status(200).json(integrations);
+        res.status(200).json(integrations.map(withoutSecrets));
     } catch (error) {
         console.error('Get security tool integrations error:', error);
         res.status(500).json({ error: 'Failed to retrieve integrations.' });
@@ -128,7 +129,8 @@ router.get('/:integrationId/snyk/projects', async (req, res) => {
 
         // Basic permission check: Ensure user who created it can access it.
         // More robust checks can be added later if needed.
-        if (integration.createdById !== userId) {
+        const place = integrationResource(integration);
+        if (integration.createdById !== userId || !place || !(await checkPermission(req.user, 'integration:read', place.type, place.id))) {
             return res.status(403).json({ error: 'You are not authorized to access this integration.' });
         }
 
@@ -190,15 +192,13 @@ router.post('/:integrationId/sync', async (req, res) => {
             return res.status(404).json({ error: 'Security tool integration not found.' });
         }
         
-        // Basic permission check can go here if needed
-        const resourceType = integration.organizationId ? 'organization' : integration.companyId ? 'company' : 'team';
-        const resourceId = integration.organizationId || integration.companyId || integration.teamId;
+        const place = integrationResource(integration);
+        if (!place || !(await checkPermission(req.user, 'integration:sync', place.type, place.id))) {
+            return res.status(403).json({ error: 'You are not authorized to sync this integration.' });
+        }
 
-        if (resourceId) {
-            const canSync = await checkPermission(req.user, 'integration:sync', resourceType, resourceId);
-            if (!canSync) {
-                return res.status(403).json({ error: 'You are not authorized to sync this integration.' });
-            }
+        if (!(await areProjectsWithin(projectIds, place))) {
+            return res.status(403).json({ error: 'Every project must be inside the place this integration belongs to.' });
         }
 
         // Do not await this call. This allows us to send an immediate response to the client.
@@ -229,13 +229,9 @@ router.get('/:integrationId/sync-logs', async (req, res) => {
             return res.status(404).json({ error: 'Integration not found.' });
         }
 
-        const resourceType = ['organization', 'company', 'team', 'project'].find(r => integration[`${r}Id`]);
-        if (resourceType) {
-            const resourceId = integration[`${resourceType}Id`];
-            const canView = await checkPermission(req.user, 'integration:read', resourceType, resourceId);
-            if (!canView) {
-                return res.status(403).json({ error: 'You are not authorized to view logs for this integration.' });
-            }
+        const place = integrationResource(integration);
+        if (!place || !(await checkPermission(req.user, 'integration:read', place.type, place.id))) {
+            return res.status(403).json({ error: 'You are not authorized to view logs for this integration.' });
         }
         
         const logs = await prisma.integrationSyncLog.findMany({

@@ -1,13 +1,9 @@
 import crypto from 'crypto';
-import 'dotenv/config';
+import { config } from '../config.js';
 
 const algorithm = 'aes-256-gcm';
 
-const key = Buffer.from(process.env.ENCRYPTION_KEY, 'hex');
-if (!process.env.ENCRYPTION_KEY || key.length !== 32) {
-	throw new Error('ENCRYPTION_KEY environment variable must be a 32-byte hex string.');
-}
-
+const key = Buffer.from(config.encryptionKey, 'hex');
 
 export function encrypt(text) {
   const iv = crypto.randomBytes(16);

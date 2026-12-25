@@ -1,150 +1,128 @@
 // Security findings routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { unlink } from 'fs/promises';
 import multer from 'multer';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
-import { hasPermission, checkPermission } from '../utils/permissions.js';
+import { requireProjectPermission } from '../middleware/requirePermission.js';
+import { checkPermission } from '../utils/permissions.js';
 import { lookupVulnerability, validateVulnerabilityId } from '../utils/vulnerabilityLookup.js';
 import { API_ERROR_MESSAGES } from '../config/vulnerability-apis.js';
 
+const STATUSES = ['NEW', 'TRIAGED', 'IN_PROGRESS', 'RESOLVED', 'IGNORED'];
+const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : undefined);
+
+// Mounted at /api/v1/projects/:projectId/findings
 const router = Router({ mergeParams: true });
-const prisma = new PrismaClient();
-
-// All routes in this file are protected
 router.use(protect);
-// Configure Multer for file uploads
-const upload = multer({ dest: 'uploads/' });
 
-// GET /api/v1/projects/:projectId/findings
-// Fetches all findings for a specific project
-router.get('/:projectId/findings', protect, async (req, res) => {
+// The permission check runs before this, so a file from someone without access is never stored.
+const upload = multer({ dest: 'uploads/', limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+
+// GET / - all findings of one project
+router.get('/', requireProjectPermission('project:read'), async (req, res) => {
   const { projectId } = req.params;
-  const userId = req.user.id;
-
   try {
-    // Verify the user has at least READER permission on the project or its parents.
-    const canView = await checkPermission(req.user, 'project:read', 'project', projectId);
-
-    if (!canView) {
-      return res.status(403).json({ error: 'Access denied. You do not have permission to view findings for this project.' });
-    }
-
     const findings = await prisma.finding.findMany({
-      where: {
-        projectId: projectId,
-      },
-      include: {
-        vulnerability: true, // Include details of the associated vulnerability
-      },
-      orderBy: {
-        lastSeenAt: 'desc',
-      },
+      where: { projectId },
+      include: { vulnerability: true },
+      orderBy: { lastSeenAt: 'desc' },
     });
-
     res.json(findings);
   } catch (error) {
     console.error(`Error fetching findings for project ${projectId}:`, error);
-    // Check if the error is due to the project not being found in the permissions check
-    if (error.message.includes('not found')) {
-        return res.status(404).json({ error: 'Project not found.' });
-    }
     res.status(500).json({ error: 'An error occurred while fetching findings.' });
   }
 });
 
-/**
- * @route   GET /
- * @desc    Get all findings for a project
- * @access  Private
- */
-router.get('/', async (req, res) => {
-    const { projectId } = req.params;
+// POST / - add one finding by hand, for a known CVE or GHSA number
+router.post('/', requireProjectPermission('project:update'), async (req, res) => {
+  const { projectId } = req.params;
+  const { vulnerabilityId, status = 'NEW', metadata } = req.body;
 
-    const findings = await prisma.finding.findMany({
-        where: {
-            projectId: projectId,
+  if (typeof vulnerabilityId !== 'string' || !vulnerabilityId || !STATUSES.includes(status)) {
+    return res.status(400).json({ error: 'A vulnerabilityId and a valid status are required.' });
+  }
+
+  try {
+    let vulnerability = await prisma.vulnerability.findUnique({ where: { vulnerabilityId } });
+    if (!vulnerability) {
+      if (!validateVulnerabilityId(vulnerabilityId)) {
+        return res.status(404).json({ error: 'Vulnerability not found. Use a CVE or GHSA number.' });
+      }
+      vulnerability = await prisma.vulnerability.create({ data: await lookupVulnerability(vulnerabilityId) });
+    }
+
+    const finding = await prisma.finding.create({
+      data: {
+        projectId,
+        source: 'Manual Entry',
+        status,
+        vulnerabilityId: vulnerability.vulnerabilityId,
+        metadata: {
+          component: text(metadata?.component, 500),
+          notes: text(metadata?.notes, 5000),
+          enteredBy: req.user.id,
+          entryDate: new Date().toISOString(),
         },
-        include: {
-            vulnerability: true
-        },
-        orderBy: {
-            lastSeenAt: 'desc'
-        }
+      },
+      include: { vulnerability: true },
     });
-
-    res.json(findings);
+    res.status(201).json(finding);
+  } catch (error) {
+    if (error.code === 'P2002') {
+      return res.status(409).json({ error: 'A finding for this vulnerability already exists in this project.' });
+    }
+    if (error.message === API_ERROR_MESSAGES.RATE_LIMIT_EXCEEDED) {
+      return res.status(429).json({ error: error.message });
+    }
+    console.error(`Error creating finding for project ${projectId}:`, error);
+    res.status(500).json({ error: 'An error occurred while creating the finding.' });
+  }
 });
 
-// POST /api/v1/projects/:projectId/findings/bulk-upload
-// Initiates a bulk upload job for findings from a CSV file.
-router.post('/:projectId/findings/bulk-upload', protect, upload.single('file'), async (req, res) => {
+// POST /bulk-upload - start importing findings from a CSV file
+router.post('/bulk-upload', requireProjectPermission('project:update'), upload.single('file'), async (req, res) => {
   const { projectId } = req.params;
-  const userId = req.user.id;
-
   if (!req.file) {
     return res.status(400).json({ error: 'No file uploaded.' });
   }
 
   try {
-    // Verify the user has ADMIN or EDITOR permission
-    const canEdit = await hasPermission(req.user, ['ADMIN', 'EDITOR'], 'project', projectId);
-    if (!canEdit) {
-      return res.status(403).json({
-        error: 'Access denied. You must be an ADMIN or EDITOR to perform bulk uploads.'
-      });
-    }
-
-    // Create a new bulk upload job record in the database
     const job = await prisma.bulkUploadJob.create({
       data: {
         projectId,
-        initiatedById: userId,
+        initiatedById: req.user.id,
         originalFilename: req.file.originalname,
         storedFilepath: req.file.path,
         status: 'PENDING',
       },
     });
-
-    res.status(202).json({
-      message: 'File upload received. Processing has been initiated.',
-      jobId: job.id,
-    });
-
+    res.status(202).json({ message: 'File upload received. Processing has been initiated.', jobId: job.id });
   } catch (error) {
+    await unlink(req.file.path).catch(() => {});
     console.error(`Error initiating bulk upload for project ${projectId}:`, error);
-    if (error.message.includes('not found')) {
-        return res.status(404).json({ error: 'Project not found.' });
-    }
     res.status(500).json({ error: 'An error occurred while initiating the bulk upload.' });
   }
 });
 
-// GET /api/v1/projects/findings/bulk-upload/:jobId
-// Fetches the status of a bulk upload job.
-router.get('/findings/bulk-upload/:jobId', protect, async (req, res) => {
+export default router;
+
+// Mounted at /api/v1/projects/findings/bulk-upload: a job is asked for by its own id.
+export const uploadJobRoutes = Router();
+uploadJobRoutes.use(protect);
+uploadJobRoutes.get('/:jobId', async (req, res) => {
   const { jobId } = req.params;
-
   try {
-    const job = await prisma.bulkUploadJob.findUnique({
-      where: { id: jobId },
-    });
-
-    if (!job) {
+    const job = await prisma.bulkUploadJob.findUnique({ where: { id: jobId } });
+    if (!job || !(await checkPermission(req.user, 'project:read', 'project', job.projectId))) {
       return res.status(404).json({ error: 'Job not found.' });
     }
-
-    // Optional: Check if the user has permission to view the job's project
-    const canView = await hasPermission(req.user, ['ADMIN', 'EDITOR', 'READER'], 'project', job.projectId);
-    if (!canView) {
-      return res.status(403).json({ error: 'Access denied.' });
-    }
-
-    res.json(job);
+    const { storedFilepath, errorReportPath, ...visible } = job;
+    res.json(visible);
   } catch (error) {
     console.error(`Error fetching job status for job ${jobId}:`, error);
     res.status(500).json({ error: 'An error occurred while fetching the job status.' });
   }
 });
-
-export default router;

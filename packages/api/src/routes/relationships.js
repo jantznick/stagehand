@@ -1,12 +1,11 @@
 // Relationship routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import express from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { checkPermission } from '../utils/permissions.js';
 
 const router = express.Router();
-const prisma = new PrismaClient();
 
 // Protect all routes in this file
 router.use(protect);

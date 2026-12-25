@@ -1,12 +1,10 @@
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
-  url      = "postgresql://admin:password@localhost:5432/stagehand?schema=public"
 }
 
 generator client {
-  provider      = "prisma-client-js"
-  binaryTargets = ["native", "linux-musl-arm64-openssl-1.1.x", "linux-musl-arm64-openssl-3.0.x"]
+  provider = "prisma-client-js"
 }
 
 enum VerificationStatus {
@@ -72,24 +70,6 @@ enum SecurityToolType {
   APISEC
 }
 
-enum DastScanType {
-  ACTIVE
-  PASSIVE
-  BASELINE
-  FULL
-  CUSTOM
-}
-
-enum ScanStatus {
-  PENDING
-  QUEUED
-  RUNNING
-  COMPLETED
-  FAILED
-  CANCELLED
-  IMPORTED
-}
-
 enum JobStatus {
   PENDING
   PROCESSING
@@ -120,7 +100,6 @@ model User {
   contacts                 Contact[]
   scmIntegrations          SCMIntegration[]
   securityToolIntegrations SecurityToolIntegration[]
-  initiatedScans           ScanExecution[]
   bulkUploadJobs           BulkUploadJob[]
 }
 
@@ -153,6 +132,7 @@ model Organization {
   securityToolIntegrations SecurityToolIntegration[]
   features                 OrganizationFeature[]
   roles                    Role[]
+  contacts                 Contact[]
 }
 
 model Company {
@@ -205,10 +185,6 @@ model Project {
   version          String?
   deploymentStatus DeploymentStatus @default(IN_DEVELOPMENT)
 
-  dastScanEnabled  Boolean? @default(false)
-  lastDastScanDate DateTime?
-  dastScanSettings Json?
-
   repositoryUrl   String?
   ciCdPipelineUrl String?
 
@@ -244,7 +220,6 @@ model Project {
   toolSpecificIds Json? @default("{}")
 
   findings       Finding[]
-  scanExecutions ScanExecution[]
   bulkUploadJobs BulkUploadJob[]
 }
 
@@ -266,7 +241,6 @@ model Invitation {
   id        String   @id @default(cuid())
   email     String   @unique
   token     String   @unique
-  expires   DateTime
   createdAt DateTime @default(now())
 
   userId    String    @unique
@@ -279,7 +253,7 @@ model Invitation {
 model Membership {
   id             String        @id @default(cuid())
   roleId         String
-  role           Role          @relation(fields: [roleId], references: [id])
+  role           Role          @relation(fields: [roleId], references: [id], onDelete: Cascade)
   userId         String?
   user           User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
   teamId         String?
@@ -294,6 +268,7 @@ model Membership {
 
   @@unique([userId, organizationId])
   @@unique([userId, companyId])
+  @@unique([userId, teamId])
   @@unique([userId, projectId])
   @@unique([teamId, organizationId])
   @@unique([teamId, companyId])
@@ -306,27 +281,27 @@ model Role {
   description    String?
   isEditable     Boolean      @default(true)
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   permissions    Permission[]
   memberships    Membership[]
+
+  @@unique([organizationId, name])
 }
 
 model Permission {
-  id           String @id @default(cuid())
-  action       String
+  id           String  @id @default(cuid())
+  action       String  @unique
   resourceType String
   description  String?
   roles        Role[]
-
-  @@unique([action, resourceType])
 }
 
 model TeamMember {
   id     String @id @default(cuid())
   userId String
-  user   User   @relation(fields: [userId], references: [id])
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   teamId String
-  team   Team   @relation(fields: [teamId], references: [id])
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@unique([userId, teamId])
 }
@@ -334,21 +309,26 @@ model TeamMember {
 model Contact {
   id    String  @id @default(cuid())
   name  String
-  email String  @unique
+  email String
   role  String?
 
-  userId String? @unique
-  user   User?   @relation(fields: [userId], references: [id])
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   applications ProjectContact[]
+
+  @@unique([organizationId, email])
 }
 
 model ProjectContact {
   projectId String
-  project   Project @relation(fields: [projectId], references: [id])
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   contactId String
-  contact   Contact @relation(fields: [contactId], references: [id])
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
 
   contactType String
 
@@ -369,7 +349,7 @@ model Technology {
 model ProjectTechnology {
   id        String  @id @default(cuid())
   projectId String
-  project   Project @relation(fields: [projectId], references: [id])
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   technologyId String
   technology   Technology @relation(fields: [technologyId], references: [id])
@@ -387,7 +367,7 @@ model ProjectDependency {
   type    String
 
   projectId String
-  project   Project @relation(fields: [projectId], references: [id])
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   technologyId String?
   technology   Technology? @relation(fields: [technologyId], references: [id])
@@ -428,8 +408,8 @@ model OIDCConfiguration {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model PasswordResetToken {
@@ -484,11 +464,12 @@ model SCMIntegration {
 }
 
 model SecurityToolIntegration {
-  id        String           @id @default(cuid())
-  provider  String
-  type      SecurityToolType
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  id          String           @id @default(cuid())
+  provider    String
+  displayName String?
+  type        SecurityToolType
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
 
   encryptedCredentials Json
 
@@ -505,25 +486,22 @@ model SecurityToolIntegration {
   directProjectLinks Project[] @relation("DirectProjectSecurityToolIntegrations")
   linkedProjects     Project[] @relation("ProjectSecurityToolLink")
 
-  syncLogs       IntegrationSyncLog[]
-  scanExecutions ScanExecution[]
+  syncLogs IntegrationSyncLog[]
 }
 
 model IntegrationSyncLog {
-  id              String    @id @default(cuid())
-  status          String
-  startTime       DateTime
-  endTime         DateTime?
-  errorMessage    String?   @db.Text
-  findingsAdded   Int       @default(0)
-  findingsUpdated Int       @default(0)
-  syncedProjectsJson Json?
+  id                        String                   @id @default(cuid())
+  status                    String
+  startTime                 DateTime
+  endTime                   DateTime?
+  errorMessage              String?                  @db.Text
+  findingsAdded             Int                      @default(0)
+  findingsUpdated           Int                      @default(0)
+  syncedProjectsJson        Json?
   scmIntegrationId          String?
   scmIntegration            SCMIntegration?          @relation(fields: [scmIntegrationId], references: [id], onDelete: Cascade)
   securityToolIntegrationId String?
   securityToolIntegration   SecurityToolIntegration? @relation(fields: [securityToolIntegrationId], references: [id], onDelete: Cascade)
-
-  scanExecutions ScanExecution[]
 
   @@index([scmIntegrationId])
   @@index([securityToolIntegrationId])
@@ -538,12 +516,12 @@ enum FindingStatus {
 }
 
 model Vulnerability {
-  id              String              @id @default(cuid())
+  id              String  @id @default(cuid())
   // Canonical ID from the source, e.g., 'CVE-2023-1234' or 'GHSA-...'
-  vulnerabilityId String    @unique
+  vulnerabilityId String  @unique
   type            String? // e.g., 'CVE', 'GHSA'
   title           String
-  description     String    @db.Text
+  description     String  @db.Text
   severity        String // e.g., 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'
   cvssScore       Float?
   remediation     String? @db.Text
@@ -562,8 +540,8 @@ model Finding {
   projectId String
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
-  source          String              // Descriptive source string like "Stagehand DAST (OWASP ZAP)"
-  type            SecurityToolType?   // DAST, SAST, SCA, APISEC
+  source String // Descriptive source string like "Stagehand DAST (OWASP ZAP)"
+  type   SecurityToolType? // DAST, SAST, SCA, APISEC
 
   vulnerabilityId String
   vulnerability   Vulnerability @relation(fields: [vulnerabilityId], references: [vulnerabilityId])
@@ -579,57 +557,6 @@ model Finding {
   @@unique([projectId, vulnerabilityId, source])
   @@index([projectId])
   @@index([url])
-}
-
-model ScanExecution {
-  id        String      @id @default(cuid())
-  projectId String
-  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
-
-  provider    String
-  toolVersion String?
-
-  targetUrl String
-  scanType  DastScanType @default(ACTIVE)
-  status    ScanStatus
-
-  queuedAt    DateTime?
-  startedAt   DateTime?
-  completedAt DateTime?
-  duration    Int?
-
-  errorMessage String? @db.Text
-  errorCode    String?
-
-  findingsCount Int @default(0)
-  criticalCount Int @default(0)
-  highCount     Int @default(0)
-  mediumCount   Int @default(0)
-  lowCount      Int @default(0)
-  infoCount     Int @default(0)
-
-  toolConfig   Json?
-  toolMetadata Json?
-
-  externalScanId    String?
-  externalReportUrl String?
-  isExternalScan    Boolean  @default(false)
-
-  securityToolIntegrationId String?
-  securityToolIntegration   SecurityToolIntegration? @relation(fields: [securityToolIntegrationId], references: [id])
-  syncLogId                 String?
-  syncLog                   IntegrationSyncLog?      @relation(fields: [syncLogId], references: [id])
-
-  initiatedById String?
-  initiatedBy   User?   @relation(fields: [initiatedById], references: [id])
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([projectId])
-  @@index([status])
-  @@index([provider])
-  @@index([targetUrl])
 }
 
 enum FeatureStatus {
@@ -658,11 +585,13 @@ model OrganizationFeature {
   id             String        @id @default(cuid())
   status         FeatureStatus @default(DISABLED)
   organizationId String
-  organization   Organization  @relation(fields: [organizationId], references: [id])
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   featureId      String
-  feature        Feature       @relation(fields: [featureId], references: [id])
+  feature        Feature       @relation(fields: [featureId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, featureId])
+}
+
 model BulkUploadJob {
   id               String    @id @default(cuid())
   status           JobStatus @default(PENDING)

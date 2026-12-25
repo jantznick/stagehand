@@ -8,25 +8,21 @@
   "scripts": {
     "dev": "npm run dev --workspace=api & npm run dev --workspace=web",
     "dev:docs": "npm run start --workspace=packages/docs",
-    "build": "npm run build --workspaces",
+    "build": "npm run build --workspace=api && npm run build --workspace=web",
     "build:docs": "npm run build --workspace=packages/docs",
     "serve:docs": "npm run serve --workspace=packages/docs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
-    "prisma": "prisma"
+    "test": "npm run test --workspace=api"
   },
   "devDependencies": {
     "eslint": "^8.57.0",
-    "prettier": "^3.2.5",
-    "prisma": "^6.10.1",
-    "react-email": "4.0.16"
+    "prettier": "^3.2.5"
   },
-  "dependencies": {
-    "@prisma/client": "^6.10.1",
-    "@react-email/components": "0.1.0",
-    "jsonwebtoken": "^9.0.2",
-    "react": "19.1.0",
-    "react-dom": "19.1.0"
+  "overrides": {
+    "websocket-driver": "^0.8.3",
+    "effect": "^3.22.1",
+    "deepmerge-ts": "^8.0.3"
   }
 }

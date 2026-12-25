@@ -1,92 +1,62 @@
 // Invitation routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
-import { protect } from '../middleware/authMiddleware.js';
-import { checkPermission } from '../utils/permissions.js';
 import crypto from 'crypto';
-import { sendEmail } from '../utils/email.js';
 import React from 'react';
+import { PRODUCT_NAME } from 'product';
+import { config } from '../config.js';
+import { prisma } from '../db.js';
+import { protect } from '../middleware/authMiddleware.js';
+import { checkPermission, membershipResource } from '../utils/permissions.js';
+import { sendEmail } from '../utils/email.js';
 import UserInvitation from '../../../emails/emails/UserInvitation.jsx';
 
-const prisma = new PrismaClient();
 const router = Router();
-
 router.use(protect);
 
 // POST /api/v1/invitations/resend - Resend an invitation to a pending user
 router.post('/resend', async (req, res) => {
     const { userId } = req.body;
-
-    if (!userId) {
+    if (typeof userId !== 'string' || !userId) {
         return res.status(400).json({ error: 'User ID is required.' });
     }
 
     try {
-        const user = await prisma.user.findUnique({
-            where: { id: userId },
-            include: { invitation: true }
-        });
+        const user = await prisma.user.findUnique({ where: { id: userId }, include: { memberships: true } });
 
-        // Ensure the user exists and is actually pending (has not set a password yet)
-        if (!user || user.password) {
+        // The link sets the account's password, so it is only for someone who has never signed in, and only
+        // from a person who manages every place that account can reach.
+        const places = user && !user.password && !user.emailVerified ? user.memberships.map(membershipResource) : [];
+        const allowed = await Promise.all(places.map((p) => p && checkPermission(req.user, `${p.level}:members:manage`, p.level, p.id)));
+        if (allowed.length === 0 || !allowed.every(Boolean)) {
             return res.status(404).json({ error: 'A pending invitation for this user was not found.' });
         }
-        
-        // The user must have permission to manage the resource the user was invited to.
-        const membership = await prisma.membership.findFirst({
-            where: { userId: user.id }
-        });
 
-        if (!membership) {
-            return res.status(404).json({ error: 'Could not find the membership associated with this invitation.' });
+        const token = crypto.randomBytes(32).toString('hex');
+        await prisma.$transaction([
+            prisma.invitation.deleteMany({ where: { userId: user.id } }),
+            prisma.invitation.create({
+                data: { userId: user.id, email: user.email, token, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) },
+            }),
+        ]);
+
+        const invitationLink = `${config.webUrl}/register?invite_token=${token}`;
+        if (config.emailEnabled) {
+            await sendEmail({
+                to: user.email,
+                subject: `You've been invited to ${PRODUCT_NAME}`,
+                react: React.createElement(UserInvitation, {
+                    inviterName: req.user.email,
+                    organizationName: PRODUCT_NAME,
+                    inviteLink: invitationLink,
+                }),
+            });
         }
-
-        const { organizationId, companyId, teamId, projectId } = membership;
-        const resourceType = organizationId ? 'organization' : companyId ? 'company' : teamId ? 'team' : 'project';
-        const resourceId = organizationId || companyId || teamId || projectId;
-
-        const canManage = await checkPermission(req.user, `${resourceType}:members:manage`, resourceType, resourceId);
-        if (!canManage) {
-            return res.status(403).json({ error: 'You are not authorized to manage members for this resource.' });
-        }
-
-        // Generate a new token and expiry
-        const newInvitationToken = crypto.randomBytes(32).toString('hex');
-        const newExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours from now
-
-		await prisma.invitation.deleteMany({ where: { userId: user.id } });
-		const invitation = await prisma.invitation.create({
-			data: {
-				userId: user.id,
-				email: user.email,
-				token: newInvitationToken,
-				expires: newExpires,
-			},
-		})
-        
-        const invitationLink = `${process.env.WEB_URL}/register?invite_token=${invitation.token}`;
-		console.log(invitationLink);
-
-        await sendEmail({
-          to: user.email,
-          subject: `You've been invited to Stagehand`,
-          react: React.createElement(UserInvitation, {
-            inviterName: req.user.name || req.user.email,
-            organizationName: 'Stagehand', // This could be made more specific
-            inviteLink: invitationLink,
-          }),
-        });
-
-        res.status(200).json({ 
-          message: "Invitation sent successfully",
-          invitationLink: invitationLink 
-        });
-
+        res.status(200).json({ message: 'Invitation renewed', invitationLink });
     } catch (error) {
         console.error('Resend invitation error:', error);
         res.status(500).json({ error: 'Failed to resend invitation.' });
     }
 });
 
-export default router; 
+export default router;

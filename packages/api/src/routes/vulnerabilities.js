@@ -1,10 +1,9 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { lookupVulnerability, searchVulnerabilities, validateVulnerabilityId } from '../utils/vulnerabilityLookup.js';
 import { API_ERROR_MESSAGES } from '../config/vulnerability-apis.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 /**
@@ -14,7 +13,7 @@ const router = Router();
 router.get('/search', protect, async (req, res) => {
   const { q: query } = req.query;
 
-  if (!query || query.length < 3) {
+  if (typeof query !== 'string' || query.length < 3) {
     return res.status(400).json({
       error: 'Search query must be at least 3 characters long'
     });
@@ -45,7 +44,6 @@ router.get('/search', protect, async (req, res) => {
       },
       take: 10
     });
-    console.log('Found vulnerabilities in DB:', dbVulnerabilities);
 
     // If we have enough results from DB, return them
     if (dbVulnerabilities.length >= 5) {
@@ -54,8 +52,6 @@ router.get('/search', protect, async (req, res) => {
 
     // Otherwise, also search external sources
     const externalVulnerabilities = await searchVulnerabilities(query);
-    
-    console.log('Found vulnerabilities in external sources:', externalVulnerabilities);
     // Combine and deduplicate results
     const allVulnerabilities = [...dbVulnerabilities];
     for (const extVuln of externalVulnerabilities) {

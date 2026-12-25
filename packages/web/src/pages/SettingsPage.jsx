@@ -76,7 +76,6 @@ const SettingsPage = () => {
 		: null;
 
 	useEffect(() => {
-		resetAllStores();
 		if (id) {
 			fetchMembers(itemType, id);
 		}

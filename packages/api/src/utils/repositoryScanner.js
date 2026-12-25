@@ -61,7 +61,7 @@ async function processPackageJson(projectId, content) {
                 await addTechnologyToProject(projectId, {
                     name,
                     version,
-                    type: 'library', // Assuming 'library' type for NPM packages
+                    type: 'LIBRARY', // Assuming 'library' type for NPM packages
                     source: 'github-package.json',
                 });
             } catch (error) {

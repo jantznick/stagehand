@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuthStore } from '../stores/useAuthStore';
 import AuthForm from '../components/AuthForm';
-import { useDebounce } from '../hooks/useDebounce';
 
 const LoginPage = () => {
     const navigate = useNavigate();
@@ -11,14 +10,13 @@ const LoginPage = () => {
     
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [error, setError] = useState(null);
+    const [error, setError] = useState(searchParams.get('error') === 'oidc_failed' ? 'That sign-in did not work for this organization.' : null);
     const [loading, setLoading] = useState(false);
     const [isResetMode, setIsResetMode] = useState(false);
     const [message, setMessage] = useState('');
 
     const [oidcConfig, setOidcConfig] = useState(null);
-    const [domainCheckMessage, setDomainCheckMessage] = useState(null);
-    const debouncedEmail = useDebounce(email, 500);
+    const [options, setOptions] = useState({ signupEnabled: false, emailEnabled: false });
 
     const inviteToken = searchParams.get('invite_token');
 
@@ -29,44 +27,19 @@ const LoginPage = () => {
     }, [inviteToken, navigate]);
 
     useEffect(() => {
-        if (isResetMode) {
-            setOidcConfig(null);
-            setDomainCheckMessage(null);
-            return;
-        }
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        async function checkOidcStatus() {
-            if (emailRegex.test(debouncedEmail)) {
-                try {
-                    const response = await fetch(`/api/v1/auth/check-oidc?email=${debouncedEmail}`);
-                    const data = await response.json();
-                    if (data.ssoEnabled) {
-                        setOidcConfig(data);
-                        setDomainCheckMessage(`SSO is enabled for your organization. You will be redirected to sign in.`);
-                    } else {
-                        setOidcConfig(null);
-                        setDomainCheckMessage(null);
-                    }
-                } catch (err) {
-                    console.error('Failed to check OIDC status:', err);
-                    setOidcConfig(null);
-                    setDomainCheckMessage(null);
-                }
-            } else {
-                setOidcConfig(null);
-                setDomainCheckMessage(null);
+        const load = async (address, apply) => {
+            try {
+                const response = await fetch(address);
+                if (response.ok) apply(await response.json());
+            } catch (err) {
+                console.error(`Could not load ${address}:`, err);
             }
-        }
-        checkOidcStatus();
-    }, [debouncedEmail, isResetMode]);
+        };
+        load('/api/v1/auth/options', setOptions);
+        load('/api/v1/auth/check-oidc', (data) => setOidcConfig(data.ssoEnabled ? data : null));
+    }, []);
 
     const handleLogin = async () => {
-        if (oidcConfig) {
-            const apiBaseUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-            window.location.href = `${apiBaseUrl}/api/v1/auth/oidc?organizationId=${oidcConfig.organizationId}`;
-            return;
-        }
-
         setLoading(true);
         setError(null);
         try {
@@ -128,15 +101,15 @@ const LoginPage = () => {
         </p>
     ) : (
         <div className="flex justify-between items-center w-full">
-            <a href="#" onClick={toggleResetMode} className="font-medium text-[var(--orange-wheel)] hover:text-opacity-80 text-sm">
+            {options.emailEnabled && <a href="#" onClick={toggleResetMode} className="font-medium text-[var(--orange-wheel)] hover:text-opacity-80 text-sm">
                 Forgot password?
-            </a>
-            <p className="text-sm">
+            </a>}
+            {options.signupEnabled && <p className="text-sm">
                 Don't have an account?{' '}
                 <Link to="/register" className="font-medium text-[var(--orange-wheel)] hover:text-opacity-80">
                     Sign up
                 </Link>
-            </p>
+            </p>}
         </div>
     );
 
@@ -144,18 +117,20 @@ const LoginPage = () => {
         <AuthForm
             formType={isResetMode ? 'forgot-password' : 'login'}
             title={isResetMode ? 'Reset your password' : 'Sign in to your account'}
-            buttonText={isResetMode ? 'Send Reset Link' : (oidcConfig ? oidcConfig.buttonText || 'Continue with SSO' : "Login")}
+            buttonText={isResetMode ? 'Send Reset Link' : 'Login'}
             onSubmit={isResetMode ? handleForgotPassword : handleLogin}
             error={error}
             loading={loading}
             email={email}
             setEmail={setEmail}
-            password={isResetMode || oidcConfig ? undefined : password}
-            setPassword={isResetMode || oidcConfig ? undefined : setPassword}
-            domainCheckMessage={isResetMode ? (message || 'Enter your email to receive a password reset link.') : domainCheckMessage}
+            password={isResetMode ? undefined : password}
+            setPassword={isResetMode ? undefined : setPassword}
+            domainCheckMessage={isResetMode ? (message || 'Enter your email to receive a password reset link.') : null}
             message={message}
             footerContent={footerContent}
-            onMagicLinkClick={handleMagicLink}
+            onMagicLinkClick={options.emailEnabled ? handleMagicLink : undefined}
+            ssoText={!isResetMode && oidcConfig ? oidcConfig.buttonText : undefined}
+            onSsoClick={() => { window.location.href = '/api/v1/auth/oidc'; }}
         />
     );
 };

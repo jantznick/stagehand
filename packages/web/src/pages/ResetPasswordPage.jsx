@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import useAuthStore from '../stores/useAuthStore';
 import logo from '../logo.png';
+import { PRODUCT_NAME } from 'product';
 
 const LockIcon = (props) => (
   <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
@@ -57,8 +58,8 @@ const ResetPasswordPage = () => {
       <div className="w-full max-w-md p-8 space-y-8 bg-white/5 rounded-2xl shadow-lg border border-white/10 text-white">
         <div>
           <div className="flex justify-center items-center space-x-3">
-            <img className="h-12 w-auto" src={logo} alt="Stagehand logo" />
-            <span className="text-4xl font-extrabold text-[var(--xanthous)]">Stagehand</span>
+            <img className="h-12 w-auto" src={logo} alt="" />
+            <span className="text-4xl font-extrabold text-[var(--xanthous)]">{PRODUCT_NAME}</span>
           </div>
           <h2 className="mt-6 text-center text-3xl font-extrabold">Set Your New Password</h2>
         </div>

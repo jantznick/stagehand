@@ -16,10 +16,18 @@ const RegisterPage = () => {
     const [isInviteFlow, setIsInviteFlow] = useState(false);
     const [useMagicLink, setUseMagicLink] = useState(false);
     const [message, setMessage] = useState('');
+    const [emailEnabled, setEmailEnabled] = useState(false);
     const [domainCheckResult, setDomainCheckResult] = useState(null);
     const debouncedEmail = useDebounce(email, 500);
   
     const inviteToken = searchParams.get('invite_token');
+
+    useEffect(() => {
+        fetch('/api/v1/auth/options')
+            .then(response => response.json())
+            .then(options => setEmailEnabled(options.emailEnabled))
+            .catch(() => {}); // without it, only the password form shows
+    }, []);
 
     // Debounced domain check logic
     const checkDomain = useCallback(async (domain) => {
@@ -146,7 +154,7 @@ const RegisterPage = () => {
             isEmailDisabled={isInviteFlow}
             domainCheckMessage={domainCheckResult}
             useMagicLink={useMagicLink}
-            setUseMagicLink={setUseMagicLink}
+            setUseMagicLink={emailEnabled ? setUseMagicLink : undefined}
             message={message}
             footerContent={
                 !isInviteFlow && (

@@ -13,7 +13,7 @@ const useDomainStore = create((set) => {
         fetchDomains: async (resourceType, resourceId) => {
             set({ loading: true, error: null });
             try {
-                const response = await fetch(`/api/v1/${resourceType}s/${resourceId}/domains`);
+                const response = await fetch(`/api/v1/${resourceType === 'company' ? 'companies' : `${resourceType}s`}/${resourceId}/domains`);
                 if (!response.ok) {
                     const err = await response.json();
                     throw new Error(err.error || `Failed to fetch domains for ${resourceType}`);
@@ -29,7 +29,7 @@ const useDomainStore = create((set) => {
         addDomain: async (domain, role, resourceType, resourceId) => {
             set({ loading: true, error: null });
             try {
-                const response = await fetch(`/api/v1/${resourceType}s/${resourceId}/domains`, {
+                const response = await fetch(`/api/v1/${resourceType === 'company' ? 'companies' : `${resourceType}s`}/${resourceId}/domains`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ domain, role }),
@@ -53,7 +53,7 @@ const useDomainStore = create((set) => {
         verifyDomain: async (domainMappingId, resourceType, resourceId) => {
             set({ loading: true, error: null });
             try {
-                const response = await fetch(`/api/v1/${resourceType}s/${resourceId}/domains/${domainMappingId}/verify`, {
+                const response = await fetch(`/api/v1/${resourceType === 'company' ? 'companies' : `${resourceType}s`}/${resourceId}/domains/${domainMappingId}/verify`, {
                     method: 'POST',
                 });
                 if (!response.ok) {
@@ -75,7 +75,7 @@ const useDomainStore = create((set) => {
         removeDomain: async (domainMappingId, resourceType, resourceId) => {
             set({ loading: true, error: null });
             try {
-                const response = await fetch(`/api/v1/${resourceType}s/${resourceId}/domains/${domainMappingId}`, {
+                const response = await fetch(`/api/v1/${resourceType === 'company' ? 'companies' : `${resourceType}s`}/${resourceId}/domains/${domainMappingId}`, {
                     method: 'DELETE',
                 });
                 if (!response.ok) {

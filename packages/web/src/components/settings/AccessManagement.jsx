@@ -91,7 +91,6 @@ const AccessManagement = ({ resourceType, resourceId }) => {
     };
 
     const handleCopyToClipboard = (text) => {
-		console.log('handleCopyToClipboard', text);
         navigator.clipboard.writeText(text);
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);

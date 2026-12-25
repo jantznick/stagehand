@@ -25,7 +25,6 @@ Findings represent specific vulnerabilities or weaknesses discovered in a projec
 | `Snyk` | Code and dependency vulnerabilities | ❌ No URL (code-based) |
 
 The creation of findings is handled by:
-- **DAST Scans**: Automatic processing when scans complete via [DAST Scanning API](./dast-scans.md)
 - **Integration Syncs**: Background synchronization jobs from [Security Tools](./security-tools.md) or [Projects](./projects.md) endpoints
 
 **Note on Routing:** Uniquely, the routes in this file are registered under the `/api/v1/projects` path in the main `index.js`. Therefore, all routes here are relative to a specific project.

@@ -1,33 +1,51 @@
 // Authentication routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { protect } from '../middleware/authMiddleware.js';
 import passport from 'passport';
+import { PRODUCT_NAME } from 'product';
+import { config } from '../config.js';
 import { dynamicOidcStrategy } from '../utils/passport.js';
+import { createOrganization } from '../utils/provision.js';
+import { isOrganizationMember } from '../utils/permissions.js';
 import { sendEmail } from '../utils/email.js';
 import React from 'react';
-import { getAncestors } from '../utils/hierarchy.js';
 import NewUserWelcome from '../../../emails/emails/NewUserWelcome.jsx';
 import AdminAutoJoinNotification from '../../../emails/emails/AdminAutoJoinNotification.jsx';
 import ForgotPassword from '../../../emails/emails/ForgotPassword.jsx';
 import MagicLinkLogin from '../../../emails/emails/MagicLinkLogin.jsx';
 
-const prisma = new PrismaClient();
 const router = Router();
 const saltRounds = 10;
 
 const generateVerificationToken = () => ({
-  verificationToken: crypto.randomInt(100000, 999999).toString(),
+  verificationToken: crypto.randomInt(100000, 1000000).toString(),
   verificationTokenExpiresAt: new Date(Date.now() + 15 * 60 * 1000), // 15 minutes from now
 });
 
 const sanitizeUser = (user) => {
-  const { password, verificationToken, verificationTokenExpiresAt, ...sanitized } = user;
+  const { password, verificationToken, verificationTokenExpiresAt, memberships, teamMemberships, ...sanitized } = user;
   return sanitized;
 };
+
+// Every value these routes read from the body is text. Anything else (an object, a list) could
+// otherwise reach a database filter.
+router.use((req, res, next) => {
+  const { email, password, token } = req.body || {};
+  if ([email, password, token].some((v) => v !== undefined && typeof v !== 'string')) {
+    return res.status(400).json({ error: 'Invalid request.' });
+  }
+  if (email) req.body.email = email.trim().toLowerCase();
+  next();
+});
+
+// What the sign-in page may offer here
+router.get('/options', (req, res) => {
+  res.json({ signupEnabled: config.signupEnabled, emailEnabled: config.emailEnabled });
+});
 
 // Reusable function to send a magic link
 const sendMagicLink = async (user) => {
@@ -43,11 +61,11 @@ const sendMagicLink = async (user) => {
     },
   });
 
-  const magicLink = `${process.env.WEB_URL}/login/verify?token=${token}`;
+  const magicLink = `${config.webUrl}/login/verify?token=${token}`;
   
   await sendEmail({
     to: user.email,
-    subject: 'Your Magic Login Link for Stagehand',
+    subject: `Your Magic Login Link for ${PRODUCT_NAME}`,
     react: React.createElement(MagicLinkLogin, {
       magicLink: magicLink,
     }),
@@ -56,7 +74,11 @@ const sendMagicLink = async (user) => {
 
 // Register a new user account
 router.post('/register', async (req, res) => {
-  const { email, password, accountType, useMagicLink } = req.body;
+  const { email, password, useMagicLink } = req.body;
+
+  if (!config.signupEnabled) {
+    return res.status(403).json({ error: 'Sign-up is closed. Ask an administrator for an invitation.' });
+  }
 
   if (!email) {
     return res.status(400).json({ error: 'Email is required.' });
@@ -94,6 +116,13 @@ router.post('/register', async (req, res) => {
     let newUser;
 
     if (autoJoinConfig) {
+      const organizationId = autoJoinConfig.organizationId
+        || (await prisma.company.findUnique({ where: { id: autoJoinConfig.companyId } })).organizationId;
+      const role = autoJoinConfig.roleId
+        && await prisma.role.findFirst({ where: { id: autoJoinConfig.roleId, organizationId } });
+      if (!role) {
+        return res.status(409).json({ error: 'Automatic joining is not set up correctly. Ask your administrator.' });
+      }
       newUser = await prisma.user.create({
         data: {
           email,
@@ -101,58 +130,33 @@ router.post('/register', async (req, res) => {
           emailVerified: false,
           memberships: {
             create: {
-              role: autoJoinConfig.role,
-              ...(autoJoinConfig.type === 'company' ? { companyId: autoJoinConfig.companyId } : {}),
-              ...(autoJoinConfig.type === 'organization' ? { organizationId: autoJoinConfig.organizationId } : {}),
+              roleId: role.id,
+              ...(autoJoinConfig.type === 'company' ? { companyId: autoJoinConfig.companyId } : { organizationId }),
             }
           }
         },
-        include: { memberships: { include: { organization: true, company: true } } }
       });
     } else {
       // If no auto-join, create a new org, a default company, and then the user.
       const orgName = `${email.split('@')[0]}'s Organization`;
       let hostname = email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
-      
+
       // Ensure hostname is unique
       const existingOrg = await prisma.organization.findUnique({ where: { hostname } });
-      if (existingOrg) {
+      if (!hostname || existingOrg) {
         hostname = `${hostname}${crypto.randomBytes(4).toString('hex')}`;
       }
 
-      const newOrg = await prisma.organization.create({
-            data: {
-          name: orgName,
-          hostname: hostname,
-          companies: {
-            create: { name: 'Default Company' },
+      newUser = await prisma.$transaction(async (tx) => {
+        const organization = await createOrganization({ name: orgName, hostname }, tx);
+        return tx.user.create({
+          data: {
+            email,
+            password: hashedPassword,
+            emailVerified: false,
+            memberships: { create: { roleId: organization.roleIds.Admin, organizationId: organization.id } },
           },
-        },
-        include: {
-          companies: { select: { id: true } },
-            },
-          });
-
-      const defaultCompanyId = newOrg.companies[0].id;
-
-      await prisma.organization.update({
-        where: { id: newOrg.id },
-        data: { defaultCompanyId },
-      });
-      
-      newUser = await prisma.user.create({
-        data: {
-          email,
-          password: hashedPassword,
-          emailVerified: false,
-          memberships: {
-            create: {
-              role: 'ADMIN',
-              organizationId: newOrg.id,
-            },
-          },
-        },
-        include: { memberships: { include: { organization: true, company: true } } }
+        });
       });
     }
 
@@ -160,12 +164,11 @@ router.post('/register', async (req, res) => {
       const entityId = autoJoinConfig.companyId || autoJoinConfig.organizationId;
       const entityType = autoJoinConfig.type;
       const admins = await prisma.user.findMany({
-        where: { memberships: { some: { [`${entityType}Id`]: entityId, role: 'ADMIN' } } },
+        where: { memberships: { some: { [`${entityType}Id`]: entityId, role: { name: 'Admin' } } } },
       });
       const entity = await prisma[entityType].findUnique({ where: { id: entityId } });
       for (const admin of admins) {
         await sendEmail({
-          from: 'Stagehand <donotreply@mail.stagehand.creativeendurancelab.com>',
           to: admin.email,
           subject: `A new user has joined ${entity.name}`,
           react: React.createElement(AdminAutoJoinNotification, {
@@ -188,10 +191,10 @@ router.post('/register', async (req, res) => {
         data: { verificationToken, verificationTokenExpiresAt }
       });
       
-      const loginUrl = `${process.env.WEB_URL}/login`;
+      const loginUrl = `${config.webUrl}/login`;
       await sendEmail({
         to: newUser.email,
-        subject: 'Welcome to Stagehand!',
+        subject: `Welcome to ${PRODUCT_NAME}!`,
         react: React.createElement(NewUserWelcome, {
           firstName: newUser.name || newUser.email.split('@')[0],
           loginUrl: loginUrl,
@@ -222,21 +225,8 @@ router.post('/login', async (req, res, next) => {
     }
 
     try {
-        const user = await prisma.user.findUnique({
-            where: { email },
-            ...(req.organization && {
-				include: {
-					memberships: {
-						where: {
-							organizationId: req.organization.id
-						}
-					}
-				}
-            })
-        });
+        const user = await prisma.user.findUnique({ where: { email } });
 
-		console.log(user)
-		
         if (!user || !user.password) {
             // Generic error to prevent user enumeration
             return res.status(401).json({ error: 'Invalid credentials.' });
@@ -254,7 +244,7 @@ router.post('/login', async (req, res, next) => {
             data: { verificationToken, verificationTokenExpiresAt },
           });
 
-          const loginUrl = `${process.env.WEB_URL}/login`;
+          const loginUrl = `${config.webUrl}/login`;
           await sendEmail({
             to: updatedUser.email,
             subject: 'Verify Your Email Address',
@@ -285,7 +275,7 @@ router.post('/login', async (req, res, next) => {
 			return res.status(403).json({ error: 'Super admins cannot log into tenant accounts.' });
 		}
 
-		if (!user.memberships || user.memberships.length === 0) {
+		if (!(await isOrganizationMember(user, req.organization.id))) {
             return res.status(403).json({ error: 'You are not a member of this organization.' });
         }
 
@@ -334,11 +324,11 @@ router.post('/forgot-password', async (req, res) => {
     });
 
     const resetToken = `${selector}.${validator}`;
-    const resetLink = `${process.env.WEB_URL}/reset-password?password_reset_token=${resetToken}`;
+    const resetLink = `${config.webUrl}/reset-password?password_reset_token=${resetToken}`;
 
     await sendEmail({
       to: email,
-      subject: 'Reset Your Stagehand Password',
+      subject: `Reset Your ${PRODUCT_NAME} Password`,
       react: React.createElement(ForgotPassword, {
         firstName: user.name || 'User',
         resetLink: resetLink,
@@ -363,10 +353,10 @@ router.post('/reset-password', async (req, res) => {
     if (!selector || !validator) { return res.status(400).json({ error: 'Invalid token format.' }); }
 
     const passwordResetToken = await prisma.passwordResetToken.findUnique({
-      where: { selector, expiresAt: { gt: new Date() } },
+      where: { selector },
     });
 
-    if (!passwordResetToken) { return res.status(400).json({ error: 'Invalid or expired password reset token.' }); }
+    if (!passwordResetToken || passwordResetToken.expiresAt < new Date()) { return res.status(400).json({ error: 'Invalid or expired password reset token.' }); }
 
     const isValidatorValid = await bcrypt.compare(validator, passwordResetToken.token);
     if (!isValidatorValid) { return res.status(400).json({ error: 'Invalid or expired password reset token.' }); }
@@ -419,9 +409,9 @@ router.get('/invitation/:token', async (req, res) => {
     const { token } = req.params;
     try {
         const invitation = await prisma.invitation.findUnique({
-            where: { token, expires: { gt: new Date() } },
+            where: { token },
         });
-        if (!invitation) {
+        if (!invitation || invitation.expiresAt < new Date()) {
             return res.status(404).json({ error: 'Invitation not found or has expired.' });
         }
         res.json({ email: invitation.email });
@@ -442,11 +432,11 @@ router.post('/accept-invitation', async (req, res) => {
 
     try {
         const invitation = await prisma.invitation.findUnique({
-            where: { token, expires: { gt: new Date() } },
+            where: { token },
             include: { user: true }
         });
 
-        if (!invitation || !invitation.user) {
+        if (!invitation || !invitation.user || invitation.expiresAt < new Date()) {
             return res.status(400).json({ error: 'Invalid or expired invitation token.' });
         }
 
@@ -482,12 +472,18 @@ router.post('/accept-invitation', async (req, res) => {
 });
 
 // Initiate OIDC authentication
-router.get('/oidc', dynamicOidcStrategy, passport.authenticate('oidc'));
+// The strategy belongs to this request's organization, so it is passed along rather than registered globally.
+router.get('/oidc', dynamicOidcStrategy, (req, res, next) => passport.authenticate(req.oidcStrategy)(req, res, next));
 
-router.all('/oidc/callback', dynamicOidcStrategy, passport.authenticate('oidc', {
-    successRedirect: process.env.WEB_URL,
-    failureRedirect: `${process.env.WEB_URL}/login?error=oidc_failed`,
-}));
+router.all('/oidc/callback', dynamicOidcStrategy, (req, res, next) => {
+  passport.authenticate(req.oidcStrategy, (err, user, info) => {
+    if (err || !user) {
+      console.error('SSO sign-in failed:', err?.message || info?.message || 'no user');
+      return res.redirect('/login?error=oidc_failed');
+    }
+    return req.login(user, (loginError) => (loginError ? next(loginError) : res.redirect('/dashboard')));
+  })(req, res, next);
+});
 
 // Get current user information
 router.get('/me', protect, (req, res) => {
@@ -495,13 +491,20 @@ router.get('/me', protect, (req, res) => {
 });
 
 // Check the current session and return user and organization data
-router.get('/session', protect, (req, res) => {
-    if (!req.organization) {
-        // This could happen for a super admin not on an instance domain.
-        // The frontend should handle this case.
-        return res.json({ user: sanitizeUser(req.user), organization: null });
-    }
-    res.json({ user: sanitizeUser(req.user), organization: req.organization });
+router.get('/session', protect, async (req, res) => {
+    // The organization is only described to its own members. Empty on a non-instance host (super admin).
+    const isMember = req.organization && await isOrganizationMember(req.user, req.organization.id);
+    const memberships = await prisma.membership.findMany({
+        where: { userId: req.user.id },
+        select: { organizationId: true, companyId: true, teamId: true, projectId: true, role: { select: { name: true } } },
+    });
+    res.json({
+        user: {
+            ...sanitizeUser(req.user),
+            memberships: memberships.map(({ role, ...m }) => ({ ...m, effectiveRole: role.name.toUpperCase() })),
+        },
+        organization: isMember ? req.organization : null,
+    });
 });
 
 // Check if OIDC/SSO is enabled for email domain
@@ -566,7 +569,7 @@ router.post('/resend-verification', protect, async (req, res) => {
       data: { verificationToken, verificationTokenExpiresAt },
     });
 
-    const loginUrl = `${process.env.WEB_URL}/login`;
+    const loginUrl = `${config.webUrl}/login`;
     await sendEmail({
       to: user.email,
       subject: 'Verify Your Email Address',

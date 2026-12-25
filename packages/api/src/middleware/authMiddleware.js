@@ -1,6 +1,4 @@
-import { PrismaClient } from '@prisma/client';
 
-const prisma = new PrismaClient();
 
 // API paths that an unverified user is allowed to access.
 const whitelistedPaths = [

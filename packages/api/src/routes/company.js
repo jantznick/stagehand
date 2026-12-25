@@ -1,14 +1,13 @@
 // Company routes - OpenAPI documentation moved to packages/api/src/openapi/
 
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db.js';
 import crypto from 'crypto';
+import { PRODUCT_SLUG } from 'product';
 import { promises as dns } from 'dns';
 import { protect } from '../middleware/authMiddleware.js';
-import { checkPermission, getVisibleResourceIds } from '../utils/permissions.js';
-import { getAncestors, getDescendants } from '../utils/hierarchy.js';
+import { checkPermission, getVisibleResourceIds, resolveGrantableRole } from '../utils/permissions.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // All routes in this file are protected
@@ -141,10 +140,10 @@ router.get('/:id/domains', async (req, res) => {
 // POST /api/v1/companies/:id/domains - Add a new auto-join domain
 router.post('/:id/domains', async (req, res) => {
     const { id } = req.params;
-    const { domain, roleId } = req.body;
+    const { domain, roleId, role } = req.body;
 
-    if (!domain || !roleId) {
-        return res.status(400).json({ error: 'Domain and roleId are required.' });
+    if (typeof domain !== 'string' || !domain || !(roleId || role)) {
+        return res.status(400).json({ error: 'Domain and role are required.' });
     }
 
     if (PUBLIC_DOMAINS.has(domain.toLowerCase())) {
@@ -163,10 +162,15 @@ router.post('/:id/domains', async (req, res) => {
             return res.status(404).json({ error: 'Company not found.' });
         }
 
+        const grant = await resolveGrantableRole(req.user, 'company', id, { roleId, role });
+        if (!grant) {
+            return res.status(400).json({ error: 'That role cannot be given here.' });
+        }
+
         const newDomain = await prisma.autoJoinDomain.create({
             data: {
                 domain: domain.toLowerCase(),
-                roleId: roleId,
+                roleId: grant.id,
                 companyId: id,
                 verificationCode: crypto.randomBytes(16).toString('hex'),
                 status: 'PENDING'
@@ -200,7 +204,7 @@ router.post('/:id/domains/:domainMappingId/verify', async (req, res) => {
             return res.status(404).json({ error: 'Domain mapping not found.' });
         }
 
-        const expectedRecord = `stagehand-verification=${domainMapping.verificationCode}`;
+        const expectedRecord = `${PRODUCT_SLUG}-verification=${domainMapping.verificationCode}`;
         let txtRecords = [];
         try {
             txtRecords = await dns.resolveTxt(domainMapping.domain);

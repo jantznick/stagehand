@@ -55,7 +55,8 @@ export const dynamicOidcStrategy = async (req, res, next) => {
         // The state is kept in the session per organization, so a sign-in can't be finished elsewhere.
         sessionKey: `oidc:${organizationId}`,
         callbackURL: `${config.apiUrl}/api/v1/auth/oidc/callback`,
-        scope: 'openid profile email',
+        scope: 'profile email', // the library adds openid
+        skipUserProfile: false, // the email may only be in the userinfo answer
       },
       async (issuer, profile, done) => {
         try {

@@ -1,7 +1,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { PASSWORD, at, grant, makeOrganization, makeUser, prisma, reset, signIn } from './helpers.js';
+import http from 'node:http';
+import { PASSWORD, agentAt, at, grant, makeOrganization, makeUser, prisma, reset, signIn } from './helpers.js';
 
 const { encrypt } = await import('../src/utils/crypto.js');
 const { findOrCreateSsoUser } = await import('../src/utils/passport.js');
@@ -77,6 +78,41 @@ test('single sign-on speaks only for its own organization', async () => {
   assert.equal(start.status, 302);
   await prisma.oIDCConfiguration.update({ where: { organizationId: one.organization.id }, data: { isEnabled: false } });
   assert.equal((await at('one').get('/api/v1/auth/oidc')).status, 404);
+});
+
+test('signing in with single sign-on, there and back', async () => {
+  const member = await makeUser();
+  await grant(member.id, 'organization', one.organization.id, one.roleIds.Reader);
+  let email;
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const provider = http.createServer((req, res) => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: 'https://login.test', sub: 'x', aud: 'c', iat: now, exp: now + 60 };
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.url.startsWith('/token')
+      ? { access_token: 'a', token_type: 'Bearer', id_token: `${part({ alg: 'RS256' })}.${part(claims)}.x` }
+      : { sub: 'x', email }));
+  });
+  await new Promise((resolve) => { provider.listen(0, '127.0.0.1', resolve); });
+  const url = `http://127.0.0.1:${provider.address().port}`;
+  const data = { isEnabled: true, issuer: 'https://login.test', clientId: 'c', clientSecret: encrypt('s'), authorizationUrl: `${url}/authorize`, tokenUrl: `${url}/token`, userInfoUrl: `${url}/userinfo` };
+  await prisma.oIDCConfiguration.upsert({ where: { organizationId: one.organization.id }, update: data, create: { ...data, organizationId: one.organization.id } });
+
+  const attempt = async (who, state) => {
+    email = who;
+    const agent = agentAt('one');
+    const start = await agent.get('/api/v1/auth/oidc');
+    const given = state ?? new URL(start.headers.location).searchParams.get('state');
+    const back = await agent.get('/api/v1/auth/oidc/callback').query({ code: 'x', state: given });
+    return [back.headers.location, (await agent.get('/api/v1/auth/session')).status];
+  };
+  try {
+    assert.deepEqual(await attempt(member.email), ['/dashboard', 200]);
+    assert.deepEqual(await attempt('stranger@example.test'), ['/login?error=oidc_failed', 401]);
+    assert.deepEqual(await attempt(member.email, 'made-up'), ['/login?error=oidc_failed', 401]);
+  } finally {
+    provider.close();
+  }
 });
 
 test('an invitation link comes only from someone who manages every place it opens', async () => {

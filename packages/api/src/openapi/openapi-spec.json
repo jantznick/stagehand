@@ -21,6 +21,11 @@
         "in": "cookie",
         "name": "session",
         "description": "Session cookie authentication"
+      },
+      "apiToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A token for a program, made in the organization settings. Only for the findings register."
       }
     },
     "schemas": {
@@ -1184,38 +1189,17 @@
           }
         }
       },
-      "FindingWithVulnerability": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Finding"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "vulnerability": {
-                "$ref": "#/components/schemas/Vulnerability"
-              }
-            }
-          }
-        ]
-      },
-      "Vulnerability": {
+      "Issue": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
-          "cveId": {
-            "type": "string",
-            "description": "CVE identifier"
-          },
           "title": {
-            "type": "string",
-            "description": "Vulnerability title"
+            "type": "string"
           },
-          "description": {
-            "type": "string",
-            "description": "Detailed vulnerability description"
+          "rule": {
+            "type": "string"
           },
           "severity": {
             "type": "string",
@@ -1224,41 +1208,236 @@
               "HIGH",
               "MEDIUM",
               "LOW",
-              "INFO"
-            ],
-            "description": "Vulnerability severity level"
+              "INFO",
+              "UNKNOWN"
+            ]
           },
-          "cvssScore": {
-            "type": "number",
-            "format": "float",
-            "description": "CVSS score"
+          "packages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
-          "packageName": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "asset": {
+            "type": "object"
+          },
+          "isOpen": {
+            "type": "boolean"
+          },
+          "openFindings": {
+            "type": "integer"
+          },
+          "devOnly": {
+            "type": "boolean"
+          },
+          "verdict": {
             "type": "string",
-            "description": "Affected package name"
+            "enum": [
+              "untriaged",
+              "fix",
+              "false-positive",
+              "mitigated",
+              "not-reachable",
+              "accepted-risk"
+            ]
           },
-          "packageVersion": {
+          "mixed": {
+            "type": "boolean",
+            "description": "Its findings have different verdicts"
+          },
+          "waiting": {
+            "type": "boolean",
+            "description": "An accepted high or critical risk that no person has approved: it does not count yet"
+          },
+          "dueOn": {
             "type": "string",
-            "description": "Affected package version"
+            "format": "date",
+            "nullable": true
           },
-          "fixedVersion": {
+          "overdue": {
+            "type": "boolean"
+          },
+          "recheck": {
             "type": "string",
-            "description": "Version that fixes the vulnerability"
+            "nullable": true
           },
-          "references": {
+          "expiresOn": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "firstSeen": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "lastSeen": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "Judgement": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "why"
+        ],
+        "properties": {
+          "issues": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Reference URLs"
+            "description": "Issue ids; stands for all their open findings"
           },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Finding ids, or the ids their scanner gave them"
           },
-          "updatedAt": {
+          "verdict": {
             "type": "string",
-            "format": "date-time"
+            "enum": [
+              "fix",
+              "false-positive",
+              "mitigated",
+              "not-reachable",
+              "accepted-risk"
+            ]
+          },
+          "why": {
+            "type": "string",
+            "minLength": 15,
+            "description": "The evidence"
+          },
+          "ticket": {
+            "type": "string",
+            "description": "Ticket number or link"
+          },
+          "expiresOn": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "description": "When to look again; 180 days from now if left out"
+          }
+        }
+      },
+      "RegisterFile": {
+        "type": "object",
+        "required": [
+          "version",
+          "findings"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "source",
+                "target",
+                "rule"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "rule": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "CRITICAL",
+                    "HIGH",
+                    "MEDIUM",
+                    "LOW",
+                    "INFO",
+                    "UNKNOWN"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "package": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "watch": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "RegisterRule": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "why",
+          "match"
+        ],
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "fix",
+              "false-positive",
+              "mitigated",
+              "not-reachable",
+              "accepted-risk"
+            ]
+          },
+          "why": {
+            "type": "string",
+            "minLength": 15
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "match": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Field name and regular expression; all must match"
           }
         }
       },
@@ -5505,12 +5684,1119 @@
         }
       }
     },
+    "/api/v1/import/register": {
+      "post": {
+        "summary": "Import a whole register file",
+        "description": "All or nothing. The same file twice changes nothing. A source that is in the file closes its findings that are no longer there; other sources are left alone. Verdicts given by a person here stay. Token scope: import.",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterFile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issues": {
+      "get": {
+        "summary": "List issues, worst first",
+        "description": "Order: severity, public before home-only, running before development-only, then the nearest deadline. Token scope: read.",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "app",
+            "description": "Project id, or \"none\" for what is not linked to an app",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "description": "One or more, separated by commas",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "verdict",
+            "description": "One or more, separated by commas",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "description": "One or more, separated by commas",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "overdue",
+            "description": "Past the deadline",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "recheck",
+            "description": "To be judged again",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "waiting",
+            "description": "Accepted risks that wait for a person",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "description": "Open by default",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "gone"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "description": "Text to look for",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "description": "Page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "description": "Per page, 200 at most",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "page": {
+                      "type": "integer"
+                    },
+                    "pages": {
+                      "type": "integer"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Issue"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issues/{id}": {
+      "get": {
+        "summary": "One issue with its findings and the history of its verdicts",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/verdicts": {
+      "post": {
+        "summary": "Judge issues or findings",
+        "description": "Adds an entry to the history. An accepted high or critical risk counts only when a signed-in person who may accept risks gives it. Token scope: judge.",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Judgement"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/summary": {
+      "get": {
+        "summary": "Totals per verdict, severity and source",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "app",
+            "description": "Project id, or \"none\" for what is not linked to an app",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/export": {
+      "get": {
+        "summary": "All findings with their verdicts",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "description": "json by default",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "description": "Both by default",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "gone"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "app",
+            "description": "Project id, or \"none\" for what is not linked to an app",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules": {
+      "get": {
+        "summary": "Rules, in the order they are tried",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegisterRule"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules/{name}": {
+      "put": {
+        "summary": "Add or change a rule; it judges everything nobody judged by hand",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRule"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a rule; what it judged is open again",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets": {
+      "get": {
+        "summary": "Repos, images, sites and so on, with the app each belongs to",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "app",
+            "description": "Project id, or \"none\" for what is not linked to an app",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{id}": {
+      "patch": {
+        "summary": "Link something to an app",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tokens": {
+      "get": {
+        "summary": "Tokens for programs",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Make a token; it is shown only once",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "scopes"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "judge",
+                        "import"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tokens/{id}": {
+      "delete": {
+        "summary": "Revoke a token",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/findings": {
       "get": {
-        "summary": "Get security findings for a project",
-        "description": "Retrieves all security vulnerability findings for a specific project",
+        "summary": "Findings of one project",
         "tags": [
-          "Security Findings"
+          "Findings register"
         ],
         "security": [
           {
@@ -5524,26 +6810,109 @@
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "Project ID to fetch findings for"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "List of security findings with vulnerability details",
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FindingWithVulnerability"
+                    "type": "object"
                   }
                 }
               }
             }
           },
+          "400": {
+            "description": "What was sent is not right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "403": {
-            "description": "Access denied - insufficient permissions to view findings",
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a finding by hand, for a CVE or GHSA number",
+        "tags": [
+          "Findings register"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "vulnerabilityId"
+                ],
+                "properties": {
+                  "vulnerabilityId": {
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was sent is not right",
             "content": {
               "application/json": {
                 "schema": {
@@ -5552,8 +6921,8 @@
               }
             }
           },
-          "404": {
-            "description": "Project not found",
+          "401": {
+            "description": "Not signed in, or the token is not valid here",
             "content": {
               "application/json": {
                 "schema": {
@@ -5562,8 +6931,8 @@
               }
             }
           },
-          "500": {
-            "description": "Server error",
+          "403": {
+            "description": "Not allowed",
             "content": {
               "application/json": {
                 "schema": {

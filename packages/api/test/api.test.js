@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { at, grant, makeOrganization, makeUser, prisma, reset, signIn } from './helpers.js';
 
+const { addKnownVulnerability } = await import('../src/utils/findings.js');
 const CVE = 'CVE-2020-0001';
 let one; let two; let ids;
 let owner; let ownerUser; let outsider; let outsiderUser;
@@ -18,7 +19,7 @@ before(async () => {
   outsider = await signIn(outsiderUser, 'two');
 
   await prisma.vulnerability.create({ data: { vulnerabilityId: CVE, title: 'Example', description: 'Example', severity: 'HIGH' } });
-  await prisma.finding.create({ data: { projectId: one.project.id, vulnerabilityId: CVE, source: 'test', metadata: { notes: 'private' } } });
+  await addKnownVulnerability(one.project.id, CVE, { source: 'test', notes: 'private', addedBy: 'someone' });
   const secrets = { encryptedAccessToken: 'token-text' };
   const scm = await prisma.sCMIntegration.create({ data: { provider: 'GITHUB', ...secrets, createdById: ownerUser.id, organizationId: one.organization.id } });
   const tool = await prisma.securityToolIntegration.create({ data: { provider: 'Snyk', type: 'SCA', encryptedCredentials: 'token-text', createdById: ownerUser.id, organizationId: one.organization.id } });
@@ -39,7 +40,7 @@ test('findings: the people of the project see them, someone else does not', asyn
   const own = await owner.get(`/api/v1/projects/${one.project.id}/findings`);
   assert.equal(own.status, 200);
   assert.equal(own.body.length, 1);
-  assert.equal(own.body[0].vulnerability.vulnerabilityId, CVE);
+  assert.equal(own.body[0].record.rule, CVE);
 
   const other = await outsider.get(`/api/v1/projects/${one.project.id}/findings`);
   assert.equal(other.status, 403);

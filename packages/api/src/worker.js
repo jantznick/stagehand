@@ -5,7 +5,7 @@ import fs from 'fs';
 import { pathToFileURL } from 'url';
 import csv from 'csv-parser';
 import * as fastcsv from 'fast-csv';
-import { lookupVulnerability, validateVulnerabilityId } from './utils/vulnerabilityLookup.js';
+import { addKnownVulnerability } from './utils/findings.js';
 
 
 async function processJob(job) {
@@ -36,36 +36,11 @@ async function processJob(job) {
       try {
         for (const row of results) {
           try {
-            const { vulnerabilityId, source = 'Bulk Upload', status = 'NEW', metadata: notes } = row;
-            let vulnerability;
-
-            if (validateVulnerabilityId(vulnerabilityId)) {
-              vulnerability = await prisma.vulnerability.findUnique({ where: { vulnerabilityId } });
-              if (!vulnerability) {
-                const vulnData = await lookupVulnerability(vulnerabilityId);
-                vulnerability = await prisma.vulnerability.create({ data: vulnData });
-              }
-            } else {
-              vulnerability = await prisma.vulnerability.findUnique({ where: { vulnerabilityId } });
-            }
-
-            if (!vulnerability) {
-              throw new Error(`Vulnerability with ID '${vulnerabilityId}' not found.`);
-            }
-
-            await prisma.finding.create({
-              data: {
-                projectId: job.projectId,
-                source,
-                status,
-                vulnerabilityId: vulnerability.vulnerabilityId,
-                metadata: {
-                  ...(notes ? { notes } : {}),
-                  importedBy: job.initiatedById,
-                  importDate: new Date().toISOString()
-                }
-              },
+            const { vulnerabilityId, source, component, metadata: notes } = row;
+            const finding = await addKnownVulnerability(job.projectId, String(vulnerabilityId || '').trim(), {
+              source: source || 'upload', package: component, notes, addedBy: job.initiatedBy.email,
             });
+            if (!finding) throw new Error('This finding is already there.');
             processedRows++;
           } catch (error) {
             failedRows++;
@@ -105,6 +80,7 @@ async function pollForJobs() {
   try {
     const pendingJobs = await prisma.bulkUploadJob.findMany({
       where: { status: 'PENDING' },
+      include: { initiatedBy: { select: { email: true } } },
     });
 
     if (pendingJobs.length > 0) {

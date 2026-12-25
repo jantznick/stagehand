@@ -10,11 +10,12 @@ import useAuthStore from '../stores/useAuthStore';
 import AccessManagement from '../components/settings/AccessManagement';
 import HierarchySettings from '../components/settings/HierarchySettings';
 import DomainManagement from '../components/settings/DomainManagement';
+import ProgramAccess from '../components/settings/ProgramAccess';
 import OIDCSettings from '../components/settings/OIDCSettings';
 import { ShieldAlert, ArrowLeft, Trash2 } from 'lucide-react';
 import IntegrationManager from '../components/integrations/IntegrationManager';
 
-const TABS = ['General', 'Integrations', 'Access Management', 'Authentication', 'Danger Zone'];
+const TABS = ['General', 'Integrations', 'Access Management', 'Program Access', 'Authentication', 'Danger Zone'];
 
 const findItemRecursive = (nodes, targetId, targetType) => {
 	for (const node of nodes) {
@@ -212,7 +213,7 @@ const SettingsPage = () => {
 	const itemTypeIsDeletable = ['company', 'team', 'project'].includes(itemType);
 
 	return (
-		<div className="p-8 max-w-4xl min-w-3/4 mx-auto text-white">
+		<div className="p-4 md:p-8 max-w-4xl min-w-3/4 mx-auto text-white">
 			<div className="flex justify-between items-center mb-6">
 				<h1 className="text-3xl font-bold capitalize">{`${getDisplayName(itemType, 'singular')}: ${name}`}</h1>
 				<button
@@ -227,8 +228,8 @@ const SettingsPage = () => {
 
 			{/* Tab Navigation */}
 			<div className="border-b border-gray-700">
-				<nav className="-mb-px flex space-x-8" aria-label="Tabs">
-					{TABS.map((tab) => (
+				<nav className="-mb-px flex space-x-8 overflow-x-auto" aria-label="Tabs">
+					{TABS.filter((tab) => tab !== 'Program Access' || (isAdmin && itemType === 'organization')).map((tab) => (
 						<button
 							key={tab}
 							onClick={() => setActiveTab(tab)}
@@ -287,6 +288,8 @@ const SettingsPage = () => {
 				{activeTab === 'Access Management' && (
 					<AccessManagement resourceType={itemType} resourceId={id} isAdmin={isAdmin} />
 				)}
+
+				{activeTab === 'Program Access' && <ProgramAccess />}
 
 				{activeTab === 'Authentication' && (
 					<>

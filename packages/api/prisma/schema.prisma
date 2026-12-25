@@ -101,6 +101,7 @@ model User {
   scmIntegrations          SCMIntegration[]
   securityToolIntegrations SecurityToolIntegration[]
   bulkUploadJobs           BulkUploadJob[]
+  verdicts                 Verdict[]
 }
 
 model Session {
@@ -133,6 +134,12 @@ model Organization {
   features                 OrganizationFeature[]
   roles                    Role[]
   contacts                 Contact[]
+  assets                   Asset[]
+  issues                   Issue[]
+  findings                 Finding[]
+  rules                    Rule[]
+  imports                  RegisterImport[]
+  apiTokens                ApiToken[]
 }
 
 model Company {
@@ -219,7 +226,7 @@ model Project {
 
   toolSpecificIds Json? @default("{}")
 
-  findings       Finding[]
+  assets         Asset[]
   bulkUploadJobs BulkUploadJob[]
 }
 
@@ -507,14 +514,7 @@ model IntegrationSyncLog {
   @@index([securityToolIntegrationId])
 }
 
-enum FindingStatus {
-  NEW
-  TRIAGED
-  IN_PROGRESS
-  RESOLVED
-  IGNORED
-}
-
+// What public databases say about a CVE or GHSA number, kept so it is asked once.
 model Vulnerability {
   id              String  @id @default(cuid())
   // Canonical ID from the source, e.g., 'CVE-2023-1234' or 'GHSA-...'
@@ -527,36 +527,180 @@ model Vulnerability {
   remediation     String? @db.Text
   references      Json? // List of URLs to advisories
 
-  findings Finding[]
-
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-model Finding {
-  id     String        @id @default(cuid())
-  status FindingStatus @default(NEW)
+// Something a finding can be in: a repo, image, site, container, server. Linked once, by hand, to an app.
+model Asset {
+  id   String @id @default(cuid())
+  name String // as the scanner names it
+  kind String // repo, folder, image, container, port, site, server or app
 
-  projectId String
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId      String?
+  project        Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
-  source String // Descriptive source string like "Stagehand DAST (OWASP ZAP)"
-  type   SecurityToolType? // DAST, SAST, SCA, APISEC
+  issues    Issue[]
+  findings  Finding[]
+  createdAt DateTime  @default(now())
 
-  vulnerabilityId String
-  vulnerability   Vulnerability @relation(fields: [vulnerabilityId], references: [vulnerabilityId])
-
-  url String?
-
-  metadata Json?
-
-  firstSeenAt DateTime  @default(now())
-  lastSeenAt  DateTime  @updatedAt
-  resolvedAt  DateTime?
-
-  @@unique([projectId, vulnerabilityId, source])
+  @@unique([organizationId, name])
   @@index([projectId])
-  @@index([url])
+}
+
+// Listed from worst to mildest: sorting follows this order.
+enum Severity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+  INFO
+  UNKNOWN
+}
+
+// What a person judges: one CVE in one asset, or a single finding. Everything below "worked out" follows
+// from its findings (register/issues.js) and is only stored to filter and sort by.
+model Issue {
+  id  String @id @default(cuid())
+  key String // the CVE or GHSA number, or source:external id
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId        String
+  asset          Asset        @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  // worked out
+  title        String
+  rule         String
+  packages     String[]
+  sources      String[]
+  isOpen       Boolean   @default(true)
+  openFindings Int       @default(0)
+  severity     Severity
+  devOnly      Boolean   @default(false)
+  verdict      String    @default("untriaged") // the most pressing one of its open findings
+  mixed        Boolean   @default(false) // its open findings have different verdicts
+  waiting      Boolean   @default(false) // an accepted high or critical risk no person has approved
+  dueOn        DateTime? @db.Date
+  recheck      String?
+  expiresOn    DateTime? @db.Date
+  firstSeen    DateTime  @db.Date
+  lastSeen     DateTime  @db.Date
+
+  findings Finding[]
+  verdicts Verdict[]
+
+  @@unique([assetId, key])
+  @@index([organizationId, isOpen, severity])
+}
+
+// One scanner record.
+model Finding {
+  id         String @id @default(cuid())
+  source     String
+  externalId String
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId        String
+  asset          Asset        @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  issueId        String
+  issue          Issue        @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  record   Json // as the scanner gave it, unknown fields included
+  severity Severity
+
+  isOpen    Boolean   @default(true)
+  firstSeen DateTime  @db.Date
+  lastSeen  DateTime  @db.Date
+  goneOn    DateTime? @db.Date
+
+  verdictId    String? // the entry that applies now; none means not judged yet
+  verdict      Verdict?  @relation(fields: [verdictId], references: [id], onDelete: SetNull)
+  judgedWatch  String? // record.watch when it was judged
+  recheck      String? // why it has to be judged again
+  dueOn        DateTime? @db.Date
+  importedHash String? // the judgement last seen in an import, to notice a new one
+
+  @@unique([organizationId, source, externalId])
+  @@index([issueId])
+  @@index([assetId])
+}
+
+// Who decided what, when and why. Only ever added to.
+model Verdict {
+  id           String    @id @default(cuid())
+  issueId      String
+  issue        Issue     @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  verdict      String // untriaged, fix, false-positive, mitigated, not-reachable or accepted-risk
+  why          String    @db.Text
+  ticket       String?
+  origin       String // user, token, rule, import or sync
+  decidedBy    String // as shown; userId is what counts
+  userId       String?
+  user         User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  approvesRisk Boolean   @default(false) // by a signed-in person who may accept a high or critical risk
+  ruleName     String?
+  decidedOn    DateTime  @db.Date
+  expiresOn    DateTime? @db.Date
+  findingIds   String[] // what it was about, kept when a later entry takes over
+  createdAt    DateTime  @default(now())
+
+  findings Finding[]
+
+  @@index([issueId])
+}
+
+// A verdict for a whole class. The first rule that matches judges what nobody judged by hand.
+model Rule {
+  id        String    @id @default(cuid())
+  name      String
+  verdict   String
+  why       String    @db.Text
+  ticket    String?
+  match     Json // field: regular expression
+  position  Int
+  origin    String // user, token or import
+  decidedBy String
+  decidedOn DateTime  @db.Date
+  expiresOn DateTime? @db.Date
+  record    Json? // as imported
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+}
+
+model RegisterImport {
+  id         String   @id @default(cuid())
+  sha256     String
+  by         String
+  result     Json
+  receivedAt DateTime @default(now())
+  lastSentAt DateTime @default(now())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sha256])
+}
+
+// Lets a program in, for the findings only. The token itself is shown once and never stored.
+model ApiToken {
+  id         String    @id @default(cuid())
+  name       String
+  hash       String    @unique
+  scopes     String[]
+  createdBy  String
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
 
 enum FeatureStatus {

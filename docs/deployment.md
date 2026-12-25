@@ -17,6 +17,27 @@ single sign-on; people are still added one by one.
 
 `ENCRYPTION_KEY` protects stored tokens. Keep a copy: a backup of the database is not complete without it.
 
+## Findings from scanners
+
+Programs work with the findings through an access token. Make one in Settings, Program Access, or on the server
+(`read` sees findings, `judge` gives verdicts and changes rules, `import` takes in a register file). It is printed once:
+
+```bash
+docker compose -f docker-compose.prod.yml exec app node --import tsx src/cli.js create-token acme read,judge,import "Scanner agent"
+```
+
+Send the whole register file each time. The same file twice changes nothing:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @register.json \
+  https://acme.example.com/api/v1/import/register
+```
+
+`IMPORT_REFUSE` lists targets that are never taken in. `TICKET_URL` turns ticket numbers into links. Dates and deadlines
+follow the server's time zone; set `TZ` to change it. A risk accepted on a high or critical finding counts only after a
+signed-in person with the Admin role has approved it. The full list of calls is in
+[the API docs](../packages/docs/docs/api/findings.md).
+
 ## Development
 
 `docker compose up` with a filled-in `.env`, or locally: `npm ci`, a Postgres, then

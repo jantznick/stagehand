@@ -15,7 +15,7 @@ import * as teamSchemas from './schemas/team.js';
 import * as projectSchemas from './schemas/project.js';
 import * as relationshipSchemas from './schemas/relationship.js';
 import * as technologySchemas from './schemas/technology.js';
-import * as findingSchemas from './schemas/finding.js';
+import * as registerSchemas from './schemas/register.js';
 import * as hierarchySchemas from './schemas/hierarchy.js';
 import * as invitationSchemas from './schemas/invitation.js';
 import * as oidcSchemas from './schemas/oidc.js';
@@ -30,7 +30,7 @@ import * as teamPaths from './paths/team.js';
 import * as projectPaths from './paths/project.js';
 import * as relationshipPaths from './paths/relationship.js';
 import * as technologyPaths from './paths/technology.js';
-import * as findingPaths from './paths/finding.js';
+import * as registerPaths from './paths/register.js';
 import * as hierarchyPaths from './paths/hierarchy.js';
 import * as invitationPaths from './paths/invitation.js';
 import * as oidcPaths from './paths/oidc.js';
@@ -48,7 +48,7 @@ const schemas = {
   ...projectSchemas,
   ...relationshipSchemas,
   ...technologySchemas,
-  ...findingSchemas,
+  ...registerSchemas,
   ...hierarchySchemas,
   ...invitationSchemas,
   ...oidcSchemas,
@@ -66,7 +66,7 @@ const paths = {
   ...projectPaths.projectPaths,
   ...relationshipPaths.relationshipPaths,
   ...technologyPaths.technologyPaths,
-  ...findingPaths.findingPaths,
+  ...registerPaths.registerPaths,
   ...hierarchyPaths.hierarchyPaths,
   ...invitationPaths.invitationPaths,
   ...oidcPaths.oidcPaths,
@@ -100,6 +100,11 @@ export const buildOpenAPISpec = () => {
           in: 'cookie',
           name: 'session',
           description: 'Session cookie authentication'
+        },
+        apiToken: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'A token for a program, made in the organization settings. Only for the findings register.'
         }
       },
       schemas,

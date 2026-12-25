@@ -4,7 +4,8 @@ import HierarchySection from './HierarchySection';
 import UserProfile from './UserProfile';
 import useUIStore from '../../stores/useUIStore';
 import useHierarchyStore from '../../stores/useHierarchyStore';
-import { PanelLeftClose, PanelRightClose } from 'lucide-react';
+import { NavLink } from 'react-router-dom';
+import { ShieldAlert, PanelLeftClose, PanelRightClose } from 'lucide-react';
 import ResizeHandle from './ResizeHandle';
 import CompanySwitcher from './CompanySwitcher';
 
@@ -20,11 +21,18 @@ export default function Sidebar() {
     <aside
       style={sidebarStyle}
       className={`
-        relative h-screen flex flex-col shadow-xl border-r border-white/10 bg-[var(--prussian-blue)]
+        relative h-dvh flex flex-col shadow-xl border-r border-white/10 bg-[var(--prussian-blue)]
         ${!isResizing ? 'transition-all duration-300 ease-in-out' : ''}
     `}>
       <SidebarHeader isCollapsed={isSidebarCollapsed} />
       <div className="flex-1 overflow-y-auto overflow-x-hidden px-2">
+        <NavLink
+          to="/findings"
+          title="Findings"
+          className={({ isActive }) => `mt-4 flex items-center gap-3 px-4 py-3 rounded-lg ${isSidebarCollapsed ? 'justify-center' : ''} ${isActive ? 'bg-white/10 text-white font-semibold' : 'text-white/80 hover:bg-white/10'}`}
+        >
+          <ShieldAlert size={18} /> {!isSidebarCollapsed && 'Findings'}
+        </NavLink>
         <HierarchySection isCollapsed={isSidebarCollapsed} />
       </div>
       {activeOrganization?.accountType === 'ENTERPRISE' && <CompanySwitcher isCollapsed={isSidebarCollapsed} />}

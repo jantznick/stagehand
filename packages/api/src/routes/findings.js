@@ -7,11 +7,8 @@ import { prisma } from '../db.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { requireProjectPermission } from '../middleware/requirePermission.js';
 import { checkPermission } from '../utils/permissions.js';
-import { lookupVulnerability, validateVulnerabilityId } from '../utils/vulnerabilityLookup.js';
+import { addKnownVulnerability } from '../utils/findings.js';
 import { API_ERROR_MESSAGES } from '../config/vulnerability-apis.js';
-
-const STATUSES = ['NEW', 'TRIAGED', 'IN_PROGRESS', 'RESOLVED', 'IGNORED'];
-const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : undefined);
 
 // Mounted at /api/v1/projects/:projectId/findings
 const router = Router({ mergeParams: true });
@@ -22,63 +19,33 @@ const upload = multer({ dest: 'uploads/', limits: { fileSize: 10 * 1024 * 1024, 
 
 // GET / - all findings of one project
 router.get('/', requireProjectPermission('project:read'), async (req, res) => {
-  const { projectId } = req.params;
-  try {
-    const findings = await prisma.finding.findMany({
-      where: { projectId },
-      include: { vulnerability: true },
-      orderBy: { lastSeenAt: 'desc' },
-    });
-    res.json(findings);
-  } catch (error) {
-    console.error(`Error fetching findings for project ${projectId}:`, error);
-    res.status(500).json({ error: 'An error occurred while fetching findings.' });
-  }
+  const findings = await prisma.finding.findMany({
+    where: { asset: { projectId: req.params.projectId } },
+    include: { verdict: true },
+    orderBy: [{ severity: 'asc' }, { externalId: 'asc' }],
+  });
+  res.json(findings);
 });
 
 // POST / - add one finding by hand, for a known CVE or GHSA number
 router.post('/', requireProjectPermission('project:update'), async (req, res) => {
   const { projectId } = req.params;
-  const { vulnerabilityId, status = 'NEW', metadata } = req.body;
-
-  if (typeof vulnerabilityId !== 'string' || !vulnerabilityId || !STATUSES.includes(status)) {
-    return res.status(400).json({ error: 'A vulnerabilityId and a valid status are required.' });
+  const { vulnerabilityId, metadata } = req.body;
+  if (typeof vulnerabilityId !== 'string' || !vulnerabilityId) {
+    return res.status(400).json({ error: 'A vulnerabilityId is required.' });
   }
 
   try {
-    let vulnerability = await prisma.vulnerability.findUnique({ where: { vulnerabilityId } });
-    if (!vulnerability) {
-      if (!validateVulnerabilityId(vulnerabilityId)) {
-        return res.status(404).json({ error: 'Vulnerability not found. Use a CVE or GHSA number.' });
-      }
-      vulnerability = await prisma.vulnerability.create({ data: await lookupVulnerability(vulnerabilityId) });
-    }
-
-    const finding = await prisma.finding.create({
-      data: {
-        projectId,
-        source: 'Manual Entry',
-        status,
-        vulnerabilityId: vulnerability.vulnerabilityId,
-        metadata: {
-          component: text(metadata?.component, 500),
-          notes: text(metadata?.notes, 5000),
-          enteredBy: req.user.id,
-          entryDate: new Date().toISOString(),
-        },
-      },
-      include: { vulnerability: true },
+    const finding = await addKnownVulnerability(projectId, vulnerabilityId, {
+      source: 'manual', package: metadata?.component, notes: metadata?.notes, addedBy: req.user.email,
     });
-    res.status(201).json(finding);
+    if (!finding) return res.status(409).json({ error: 'A finding for this vulnerability already exists in this project.' });
+    return res.status(201).json(finding);
   } catch (error) {
-    if (error.code === 'P2002') {
-      return res.status(409).json({ error: 'A finding for this vulnerability already exists in this project.' });
-    }
     if (error.message === API_ERROR_MESSAGES.RATE_LIMIT_EXCEEDED) {
       return res.status(429).json({ error: error.message });
     }
-    console.error(`Error creating finding for project ${projectId}:`, error);
-    res.status(500).json({ error: 'An error occurred while creating the finding.' });
+    throw error;
   }
 });
 

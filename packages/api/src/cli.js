@@ -2,10 +2,12 @@
 //   npm run admin --workspace=api -- create-org <hostname> <name>
 //   npm run admin --workspace=api -- add-user <hostname> <email> [Admin|Editor|Reader]
 //   npm run admin --workspace=api -- set-sso <hostname>      (reads the OIDC_* settings)
+//   npm run admin --workspace=api -- create-token <hostname> <scopes> <name>    (scopes: read,judge,import)
 import crypto from 'crypto';
 import { config } from './config.js';
 import { prisma } from './db.js';
 import { encrypt } from './utils/crypto.js';
+import { createToken } from './middleware/registerAccess.js';
 import { createOrganization, ensureBaseData } from './utils/provision.js';
 
 const findOrganization = async (hostname) => {
@@ -62,6 +64,13 @@ const commands = {
       create: { ...data, organizationId: organization.id },
     });
     console.log(`Single sign-on is on for "${organization.name}". Only people already added can use it.`);
+  },
+
+  // Prints the token once. It can be revoked in the organization's settings.
+  async 'create-token'(hostname, scopes, ...name) {
+    const organization = await findOrganization(hostname);
+    const { token } = await createToken({ organizationId: organization.id, name: name.join(' '), scopes: String(scopes || '').split(','), createdBy: 'command line' });
+    console.log(token);
   },
 };
 

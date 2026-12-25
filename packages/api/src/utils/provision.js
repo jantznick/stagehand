@@ -21,6 +21,7 @@ export const PERMISSIONS = [
     ['project:update', 'Update project settings and findings'],
     ['project:delete', 'Delete projects'],
     ['project:members:manage', 'Manage project members'],
+    ['risk:accept', 'Accept high and critical risks'],
     ['integration:read', 'View integrations'],
     ['integration:create', 'Add integrations'],
     ['integration:sync', 'Run an integration'],
